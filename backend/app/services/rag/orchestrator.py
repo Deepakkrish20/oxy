@@ -1,0 +1,184 @@
+"""RAG orchestration combining permission-aware retrieval, context, and LLMGateway."""
+
+from collections.abc import AsyncIterator
+from dataclasses import dataclass, field
+
+from app.schemas.chat import ChatCitation
+from app.schemas.rag import RetrievalQueryDTO, RetrievedChunkDTO
+from app.services.embeddings.service import EmbeddingService
+from app.services.llm.base import ChatMessage, LLMResponse
+from app.services.llm.gateway import LLMGateway
+from app.services.rag.context import ContextBuilder
+from app.services.rag.interfaces import RetrievalServiceInterface, VectorSearchInterface
+from app.services.rag.permissions import RetrievalPermissions, apply_permission_filters
+
+EMPTY_RETRIEVAL_MESSAGE = (
+    "I could not find any supporting documents in your permitted knowledge bases to answer this "
+    "question."
+)
+
+
+@dataclass(frozen=True)
+class RAGResponse:
+    """Grounded (or explicitly ungrounded) RAG answer paired with exact source citations."""
+
+    answer: LLMResponse
+    sources: list[RetrievedChunkDTO] = field(default_factory=list)
+    citations: list[ChatCitation] = field(default_factory=list)
+    grounded: bool = False
+
+
+class RetrievalService(RetrievalServiceInterface):
+    """Default retrieval service wiring EmbeddingService to VectorSearchInterface."""
+
+    def __init__(
+        self,
+        embedding_service: EmbeddingService,
+        vector_search: VectorSearchInterface,
+    ) -> None:
+        self._embedding_service = embedding_service
+        self._vector_search = vector_search
+
+    async def retrieve(self, query: RetrievalQueryDTO) -> list[RetrievedChunkDTO]:
+        vectors = await self._embedding_service.generate_embeddings([query.query])
+        if not vectors:
+            return []
+        return await self._vector_search.similarity_search(vectors[0], query)
+
+    async def retrieve_with_permissions(
+        self,
+        query: RetrievalQueryDTO,
+        permissions: RetrievalPermissions,
+    ) -> list[RetrievedChunkDTO]:
+        """Enforce mandatory tenant/KB/metadata permissions before vector retrieval."""
+        scoped_query = apply_permission_filters(query, permissions)
+        if scoped_query is None:
+            return []
+        return await self.retrieve(scoped_query)
+
+
+class RAGOrchestrator:
+    """Coordinates permission-aware retrieval, context ranking, and provider-independent LLM."""
+
+    def __init__(
+        self,
+        retrieval_service: RetrievalServiceInterface,
+        llm_gateway: LLMGateway,
+        context_builder: ContextBuilder | None = None,
+    ) -> None:
+        self._retrieval_service = retrieval_service
+        self._llm_gateway = llm_gateway
+        self._context_builder = context_builder or ContextBuilder()
+
+    @staticmethod
+    def _build_messages(query_text: str, context_text: str) -> list[ChatMessage]:
+        if context_text:
+            system_prompt = (
+                "You are an enterprise knowledge assistant. Answer ONLY using the provided "
+                "[Source N] context. Cite supporting sources inline like [Source 1]. If the "
+                "context does not contain enough information, state that clearly without guessing."
+            )
+            user_prompt = f"Context:\n{context_text}\n\nQuestion: {query_text}"
+        else:
+            system_prompt = (
+                "You are an enterprise knowledge assistant. No knowledge base documents were "
+                "retrieved for this query. Answer clearly as general ungrounded assistance and "
+                "never claim or fabricate document citations."
+            )
+            user_prompt = query_text
+
+        return [
+            ChatMessage(role="system", content=system_prompt),
+            ChatMessage(role="user", content=user_prompt),
+        ]
+
+    async def _retrieve_and_build(
+        self,
+        query: RetrievalQueryDTO,
+        permissions: RetrievalPermissions,
+    ):
+        if isinstance(self._retrieval_service, RetrievalService):
+            raw_chunks = await self._retrieval_service.retrieve_with_permissions(query, permissions)
+        else:
+            scoped_query = apply_permission_filters(query, permissions)
+            if scoped_query is None:
+                raw_chunks = []
+            else:
+                raw_chunks = await self._retrieval_service.retrieve(scoped_query)
+
+        return self._context_builder.build(raw_chunks, min_score=query.min_score)
+
+    async def answer_query(
+        self,
+        query: RetrievalQueryDTO,
+        permissions: RetrievalPermissions,
+        provider_name: str | None = None,
+        model: str | None = None,
+        allow_ungrounded_fallback: bool = False,
+    ) -> RAGResponse:
+        """Execute permission-aware RAG; never fabricates sources when retrieval is empty."""
+        constructed = await self._retrieve_and_build(query, permissions)
+
+        if not constructed.selected_chunks:
+            if not allow_ungrounded_fallback:
+                return RAGResponse(
+                    answer=LLMResponse(
+                        content=EMPTY_RETRIEVAL_MESSAGE,
+                        model="none",
+                        provider="none",
+                        usage={},
+                        raw_metadata={"reason": "no_supporting_context"},
+                    ),
+                    sources=[],
+                    citations=[],
+                    grounded=False,
+                )
+
+            ungrounded_response = await self._llm_gateway.complete(
+                messages=self._build_messages(query.query, ""),
+                provider_name=provider_name,
+                model=model,
+            )
+            return RAGResponse(
+                answer=ungrounded_response,
+                sources=[],
+                citations=[],
+                grounded=False,
+            )
+
+        llm_response = await self._llm_gateway.complete(
+            messages=self._build_messages(query.query, constructed.context_text),
+            provider_name=provider_name,
+            model=model,
+        )
+        return RAGResponse(
+            answer=llm_response,
+            sources=constructed.selected_chunks,
+            citations=constructed.citations,
+            grounded=True,
+        )
+
+    async def stream_answer(
+        self,
+        query: RetrievalQueryDTO,
+        permissions: RetrievalPermissions,
+        provider_name: str | None = None,
+        model: str | None = None,
+    ) -> tuple[list[ChatCitation], bool, AsyncIterator[str]]:
+        """Prepare permission-scoped citations and return an async token iterator."""
+        constructed = await self._retrieve_and_build(query, permissions)
+
+        if not constructed.selected_chunks:
+
+            async def _empty_stream() -> AsyncIterator[str]:
+                yield EMPTY_RETRIEVAL_MESSAGE
+
+            return [], False, _empty_stream()
+
+        messages = self._build_messages(query.query, constructed.context_text)
+        token_stream = self._llm_gateway.stream(
+            messages=messages,
+            provider_name=provider_name,
+            model=model,
+        )
+        return constructed.citations, True, token_stream

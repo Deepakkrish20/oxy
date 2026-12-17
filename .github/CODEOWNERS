@@ -1,0 +1,31 @@
+# Module Ownership Boundaries (Reference for PR Reviewers)
+# Update GitHub usernames when the team repo is hosted on GitHub.
+
+# Shared Core & Integration (Requires cross-team review)
+/docker-compose.yml @member-1
+/.env.example @member-1
+/backend/app/main.py @member-1
+/backend/app/core/ @member-1
+/backend/app/db/session.py @member-1
+/backend/app/api/v1/router.py @member-1
+/docs/api/api-contracts.md @member-1
+
+# Member 1: Backend Core, AI Gateway, RAG, DB Foundation
+/backend/app/services/llm/ @member-1
+/backend/app/services/embeddings/ @member-1
+/backend/app/services/rag/ @member-1
+/backend/app/services/chat/ @member-1
+/backend/app/services/agents/ @member-1
+
+# Member 2: Frontend UI
+/frontend/ @member-2
+
+# Member 3: Document Processing, Storage & Connectors
+/backend/app/services/documents/ @member-3
+/backend/app/services/connectors/ @member-3
+/backend/app/services/knowledge_base/ @member-3
+/backend/app/workers/ @member-3
+
+# Member 4: Auth, RBAC, Tenant Security & Admin
+/backend/app/services/auth/ @member-4
+/backend/app/api/dependencies/ @member-4
