@@ -91,7 +91,7 @@ class DocumentChunk(Base, UUIDPrimaryKeyMixin, TimestampMixin, TenantScopedMixin
     )
     embedding_model: Mapped[str | None] = mapped_column(String(120), nullable=True)
     embedding_dimensions: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    embedding: Mapped[list[float] | None] = mapped_column(EmbeddingVector(1536), nullable=True)
+    embedding: Mapped[list[float] | None] = mapped_column(EmbeddingVector(768), nullable=True)
 
     organization: Mapped["Organization"] = relationship(back_populates="document_chunks")
     document: Mapped["Document"] = relationship(back_populates="chunks")

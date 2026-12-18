@@ -3,12 +3,14 @@
 import json
 import logging
 from collections.abc import AsyncIterator
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from uuid import UUID
 
 from sqlalchemy.orm import Session
 
-from app.api.dependencies.context import TenantContext
+from app.core.config import Settings, get_settings
+from app.core.context import TenantContext
 from app.core.exceptions import AppException, ForbiddenException, NotFoundException
 from app.db.models import Conversation, Message
 from app.db.repositories.chat import ConversationRepository, MessageRepository
@@ -20,10 +22,24 @@ from app.schemas.chat import (
 )
 from app.schemas.common import PaginatedResponse, PaginationParams
 from app.schemas.rag import RetrievalQueryDTO
+from app.services.agents.service import AgentService
+from app.services.llm.base import ChatMessage
+from app.services.rag.history import ConversationHistoryBuilder
 from app.services.rag.orchestrator import RAGOrchestrator
 from app.services.rag.permissions import RetrievalPermissions
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class _ResolvedExecution:
+    agent_id: UUID | None
+    custom_system_prompt: str | None
+    provider: str | None
+    model: str | None
+    allow_general_fallback: bool
+    query: RetrievalQueryDTO
+    permissions: RetrievalPermissions
 
 
 def _format_sse(event: str, payload: dict) -> str:
@@ -33,11 +49,21 @@ def _format_sse(event: str, payload: dict) -> str:
 class ChatService:
     """Business service managing multi-tenant chat conversations and grounded replies."""
 
-    def __init__(self, db: Session, rag_orchestrator: RAGOrchestrator) -> None:
+    def __init__(
+        self,
+        db: Session,
+        rag_orchestrator: RAGOrchestrator,
+        settings: Settings | None = None,
+        history_builder: ConversationHistoryBuilder | None = None,
+    ) -> None:
         self._db = db
         self._rag = rag_orchestrator
+        self._settings = settings or get_settings()
         self._conversations = ConversationRepository(db)
         self._messages = MessageRepository(db)
+        self._history_builder = history_builder or ConversationHistoryBuilder(
+            max_messages=self._settings.RAG_HISTORY_MESSAGES
+        )
 
     @staticmethod
     def _derive_title(prompt: str) -> str:
@@ -50,6 +76,7 @@ class ChatService:
     def _to_conversation_summary(conv: Conversation) -> ConversationSummary:
         return ConversationSummary(
             id=conv.id,
+            agent_id=conv.agent_id,
             title=conv.title,
             model_provider=conv.model_provider,
             model_name=conv.model_name,
@@ -84,10 +111,15 @@ class ChatService:
         return conv
 
     def _get_or_create_conversation(
-        self, tenant: TenantContext, payload: ChatQueryRequest
+        self,
+        tenant: TenantContext,
+        payload: ChatQueryRequest,
+        resolved_agent_id: UUID | None = None,
     ) -> Conversation:
         if payload.conversation_id is not None:
             conv = self._get_owned_conversation(tenant, payload.conversation_id)
+            if payload.agent_id is not None:
+                conv.agent_id = payload.agent_id
             if payload.provider:
                 conv.model_provider = payload.provider
             if payload.model:
@@ -98,26 +130,88 @@ class ChatService:
         conv = Conversation(
             organization_id=tenant.organization_id,
             user_id=tenant.user_id,
+            agent_id=resolved_agent_id,
             title=self._derive_title(payload.message),
             model_provider=payload.provider,
             model_name=payload.model,
         )
         return self._conversations.create(conv)
 
-    @staticmethod
-    def _build_retrieval_inputs(
-        tenant: TenantContext, payload: ChatQueryRequest
-    ) -> tuple[RetrievalQueryDTO, RetrievalPermissions]:
-        query = RetrievalQueryDTO(
-            organization_id=tenant.organization_id,
-            knowledge_base_ids=payload.knowledge_base_ids,
-            query=payload.message,
+    def _resolve_execution(
+        self,
+        tenant: TenantContext,
+        payload: ChatQueryRequest,
+        existing_conv: Conversation | None = None,
+    ) -> _ResolvedExecution:
+        target_agent_id = (
+            payload.agent_id
+            if payload.agent_id is not None
+            else (existing_conv.agent_id if existing_conv is not None else None)
         )
-        permissions = RetrievalPermissions(
-            organization_id=tenant.organization_id,
-            allowed_knowledge_base_ids=tenant.allowed_knowledge_base_ids,
+        if target_agent_id is None:
+            query = RetrievalQueryDTO(
+                organization_id=tenant.organization_id,
+                knowledge_base_ids=payload.knowledge_base_ids,
+                query=payload.message,
+                min_score=self._settings.RAG_MIN_SIMILARITY_SCORE,
+            )
+            permissions = RetrievalPermissions(
+                organization_id=tenant.organization_id,
+                allowed_knowledge_base_ids=tenant.allowed_knowledge_base_ids,
+            )
+            return _ResolvedExecution(
+                agent_id=None,
+                custom_system_prompt=None,
+                provider=payload.provider,
+                model=payload.model,
+                allow_general_fallback=payload.allow_general_fallback,
+                query=query,
+                permissions=permissions,
+            )
+
+        agent = AgentService(self._db).get_active_agent_entity(tenant, target_agent_id)
+        agent_kb_ids = agent.knowledge_base_ids
+        if agent_kb_ids:
+            if tenant.allowed_knowledge_base_ids is not None:
+                allowed_set = set(tenant.allowed_knowledge_base_ids)
+                effective_allowed_kbs: list[UUID] | None = [
+                    kb_id for kb_id in agent_kb_ids if kb_id in allowed_set
+                ]
+            else:
+                effective_allowed_kbs = list(agent_kb_ids)
+        else:
+            effective_allowed_kbs = tenant.allowed_knowledge_base_ids
+
+        requested_kbs = payload.knowledge_base_ids or agent_kb_ids
+        return _ResolvedExecution(
+            agent_id=agent.id,
+            custom_system_prompt=agent.system_prompt,
+            provider=payload.provider or agent.model_provider,
+            model=payload.model or agent.model_name,
+            allow_general_fallback=payload.allow_general_fallback or agent.allow_general_fallback,
+            query=RetrievalQueryDTO(
+                organization_id=tenant.organization_id,
+                knowledge_base_ids=requested_kbs,
+                query=payload.message,
+                min_score=self._settings.RAG_MIN_SIMILARITY_SCORE,
+            ),
+            permissions=RetrievalPermissions(
+                organization_id=tenant.organization_id,
+                allowed_knowledge_base_ids=effective_allowed_kbs,
+            ),
         )
-        return query, permissions
+
+    def _load_recent_history(
+        self, tenant: TenantContext, conversation_id: UUID | None
+    ) -> list[ChatMessage]:
+        if conversation_id is None:
+            return []
+        recent_rows = self._messages.list_recent_by_conversation(
+            organization_id=tenant.organization_id,
+            conversation_id=conversation_id,
+            limit=self._settings.RAG_HISTORY_MESSAGES,
+        )
+        return self._history_builder.build(recent_rows)
 
     def list_conversations(
         self,
@@ -175,7 +269,18 @@ class ChatService:
     ) -> ChatMessageResponse:
         """Persist user message, run permission-aware RAG + LLM, and persist assistant reply."""
         try:
-            conv = self._get_or_create_conversation(tenant, payload)
+            existing_conv = (
+                self._get_owned_conversation(tenant, payload.conversation_id)
+                if payload.conversation_id is not None
+                else None
+            )
+            execution = self._resolve_execution(tenant, payload, existing_conv)
+            conv = self._get_or_create_conversation(
+                tenant, payload, resolved_agent_id=execution.agent_id
+            )
+            history = self._load_recent_history(
+                tenant, payload.conversation_id if existing_conv is not None else None
+            )
             next_seq = self._messages.get_next_sequence_number(tenant.organization_id, conv.id)
             self._messages.add_message(
                 organization_id=tenant.organization_id,
@@ -185,15 +290,26 @@ class ChatService:
                 sequence_number=next_seq,
             )
 
-            query_dto, permissions = self._build_retrieval_inputs(tenant, payload)
             rag_result = await self._rag.answer_query(
-                query=query_dto,
-                permissions=permissions,
-                provider_name=payload.provider,
-                model=payload.model,
+                query=execution.query,
+                permissions=execution.permissions,
+                provider_name=execution.provider,
+                model=execution.model,
+                allow_ungrounded_fallback=execution.allow_general_fallback,
+                custom_system_prompt=execution.custom_system_prompt,
+                history=history,
             )
 
             serialized_citations = [c.model_dump(mode="json") for c in rag_result.citations]
+            assistant_metadata = {
+                "grounded": rag_result.grounded,
+                "provider": rag_result.answer.provider,
+                "model": rag_result.answer.model,
+                "usage": rag_result.answer.usage,
+            }
+            if execution.agent_id is not None:
+                assistant_metadata["agent_id"] = str(execution.agent_id)
+
             assistant_msg = self._messages.add_message(
                 organization_id=tenant.organization_id,
                 conversation_id=conv.id,
@@ -201,12 +317,7 @@ class ChatService:
                 content=rag_result.answer.content,
                 sequence_number=next_seq + 1,
                 citations=serialized_citations,
-                metadata={
-                    "grounded": rag_result.grounded,
-                    "provider": rag_result.answer.provider,
-                    "model": rag_result.answer.model,
-                    "usage": rag_result.answer.usage,
-                },
+                metadata=assistant_metadata,
             )
             conv.updated_at = datetime.now(UTC)
             self._db.commit()
@@ -222,7 +333,18 @@ class ChatService:
         payload: ChatQueryRequest,
     ) -> AsyncIterator[str]:
         """Yield SSE events (metadata -> token* -> done | error) and persist completed turn."""
-        conv = self._get_or_create_conversation(tenant, payload)
+        existing_conv = (
+            self._get_owned_conversation(tenant, payload.conversation_id)
+            if payload.conversation_id is not None
+            else None
+        )
+        execution = self._resolve_execution(tenant, payload, existing_conv)
+        conv = self._get_or_create_conversation(
+            tenant, payload, resolved_agent_id=execution.agent_id
+        )
+        history = self._load_recent_history(
+            tenant, payload.conversation_id if existing_conv is not None else None
+        )
         next_seq = self._messages.get_next_sequence_number(tenant.organization_id, conv.id)
         self._messages.add_message(
             organization_id=tenant.organization_id,
@@ -232,19 +354,22 @@ class ChatService:
             sequence_number=next_seq,
         )
 
-        query_dto, permissions = self._build_retrieval_inputs(tenant, payload)
         try:
             citations, grounded, token_iter = await self._rag.stream_answer(
-                query=query_dto,
-                permissions=permissions,
-                provider_name=payload.provider,
-                model=payload.model,
+                query=execution.query,
+                permissions=execution.permissions,
+                provider_name=execution.provider,
+                model=execution.model,
+                allow_ungrounded_fallback=execution.allow_general_fallback,
+                custom_system_prompt=execution.custom_system_prompt,
+                history=history,
             )
             serialized_citations = [c.model_dump(mode="json") for c in citations]
             yield _format_sse(
                 "metadata",
                 {
                     "conversation_id": str(conv.id),
+                    "agent_id": str(execution.agent_id) if execution.agent_id else None,
                     "grounded": grounded,
                     "citations": serialized_citations,
                 },
@@ -256,6 +381,14 @@ class ChatService:
                 yield _format_sse("token", {"token": token})
 
             full_content = "".join(chunks)
+            assistant_metadata: dict[str, object] = {
+                "grounded": grounded,
+                "provider": execution.provider or ("none" if not grounded else "configured"),
+                "model": execution.model or ("none" if not grounded else "default"),
+            }
+            if execution.agent_id is not None:
+                assistant_metadata["agent_id"] = str(execution.agent_id)
+
             assistant_msg = self._messages.add_message(
                 organization_id=tenant.organization_id,
                 conversation_id=conv.id,
@@ -263,11 +396,7 @@ class ChatService:
                 content=full_content,
                 sequence_number=next_seq + 1,
                 citations=serialized_citations,
-                metadata={
-                    "grounded": grounded,
-                    "provider": payload.provider or ("none" if not grounded else "configured"),
-                    "model": payload.model or ("none" if not grounded else "default"),
-                },
+                metadata=assistant_metadata,
             )
             conv.updated_at = datetime.now(UTC)
             self._db.commit()

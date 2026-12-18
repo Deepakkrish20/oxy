@@ -34,7 +34,7 @@ class PgVectorSearchService(VectorSearchInterface):
     def __init__(
         self,
         db: Session,
-        dimensions: int = 1536,
+        dimensions: int = 768,
         expected_model: str | None = None,
     ) -> None:
         self._db = db

@@ -17,6 +17,7 @@ celery_app = Celery(
     "enterprise_ai_worker",
     broker=settings.CELERY_BROKER_URL,
     backend=settings.CELERY_RESULT_BACKEND,
+    include=["app.workers.tasks", "app.workers.document_tasks"],
 )
 
 celery_app.conf.update(
@@ -29,8 +30,10 @@ celery_app.conf.update(
     task_reject_on_worker_lost=True,
     worker_prefetch_multiplier=1,
     task_default_retry_delay=30,
+    task_default_queue="default",
     task_routes={
         "app.workers.tasks.verify_worker_task": {"queue": "default"},
+        "app.workers.document_tasks.*": {"queue": "default"},
     },
 )
 

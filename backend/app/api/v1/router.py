@@ -2,7 +2,15 @@
 
 from fastapi import APIRouter
 
-from app.api.v1.endpoints import chat, documents, health, knowledge_bases
+from app.api.v1.endpoints import (
+    agents,
+    chat,
+    connectors,
+    documents,
+    health,
+    knowledge_bases,
+    search,
+)
 from app.schemas.common import ErrorResponse
 
 STANDARD_ERROR_RESPONSES = {
@@ -20,3 +28,6 @@ api_v1_router.include_router(health.router)
 api_v1_router.include_router(chat.router)
 api_v1_router.include_router(documents.router)
 api_v1_router.include_router(knowledge_bases.router)
+api_v1_router.include_router(connectors.router)
+api_v1_router.include_router(agents.router)
+api_v1_router.include_router(search.router)

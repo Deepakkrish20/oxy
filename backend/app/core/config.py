@@ -15,7 +15,7 @@ class Settings(BaseSettings):
     """Typed, environment-driven configuration for the FastAPI backend."""
 
     model_config = SettingsConfigDict(
-        env_file=(str(BACKEND_DIR / ".env"), str(ROOT_DIR / ".env")),
+        env_file=(str(ROOT_DIR / ".env"), str(BACKEND_DIR / ".env")),
         env_file_encoding="utf-8",
         case_sensitive=True,
         extra="ignore",
@@ -38,6 +38,13 @@ class Settings(BaseSettings):
     JWT_ALGORITHM: str = "HS256"
     JWT_ACCESS_TOKEN_EXPIRE_MINUTES: int = Field(default=30, ge=1)
     JWT_REFRESH_TOKEN_EXPIRE_DAYS: int = Field(default=7, ge=1)
+    ALLOW_UNAUTHENTICATED_DEV_CONTEXT: bool = Field(
+        default=False,
+        description=(
+            "Development-only toggle allowing unauthenticated requests to resolve a local dev "
+            "organization/user until auth endpoints are implemented."
+        ),
+    )
 
     # Database (PostgreSQL + pgvector)
     DATABASE_URL: str = Field(..., min_length=1, description="SQLAlchemy database URL")
@@ -73,8 +80,26 @@ class Settings(BaseSettings):
     # Embedding & Vector Search Foundation
     EMBEDDING_PROVIDER: Literal["none", "local_hash", "ollama"] = "local_hash"
     EMBEDDING_MODEL_NAME: str = "local-hash-v1"
-    EMBEDDING_DIMENSIONS: int = Field(default=1536, ge=1, le=4096)
+    EMBEDDING_DIMENSIONS: int = Field(default=768, ge=1, le=4096)
     EMBEDDING_TIMEOUT_SECONDS: float = Field(default=30.0, ge=1.0)
+    RAG_MIN_SIMILARITY_SCORE: float = Field(default=0.25, ge=-1.0, le=1.0)
+    RAG_HISTORY_MESSAGES: int = Field(default=8, ge=0, le=30)
+
+    # Document Upload & Parsing
+    MAX_UPLOAD_SIZE_BYTES: int = Field(default=25 * 1024 * 1024, ge=1024)
+    CHUNK_SIZE_CHARS: int = Field(default=1000, ge=100)
+    CHUNK_OVERLAP_CHARS: int = Field(default=200, ge=0)
+
+    @field_validator("ALLOW_UNAUTHENTICATED_DEV_CONTEXT")
+    @classmethod
+    def forbid_unauthenticated_dev_context_outside_dev(cls, value: bool, info) -> bool:
+        """Fail closed so unauthenticated dev mode cannot be enabled outside development."""
+        app_env = info.data.get("APP_ENV", "development")
+        if value and app_env != "development":
+            raise ValueError(
+                "ALLOW_UNAUTHENTICATED_DEV_CONTEXT is only permitted when APP_ENV='development'."
+            )
+        return value
 
     @field_validator("SECRET_KEY")
     @classmethod

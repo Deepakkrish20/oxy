@@ -9,6 +9,7 @@ from app.services.embeddings.service import EmbeddingService
 from app.services.llm.base import ChatMessage, LLMResponse
 from app.services.llm.gateway import LLMGateway
 from app.services.rag.context import ContextBuilder
+from app.services.rag.intent import ConversationIntentRouter
 from app.services.rag.interfaces import RetrievalServiceInterface, VectorSearchInterface
 from app.services.rag.permissions import RetrievalPermissions, apply_permission_filters
 
@@ -65,30 +66,60 @@ class RAGOrchestrator:
         retrieval_service: RetrievalServiceInterface,
         llm_gateway: LLMGateway,
         context_builder: ContextBuilder | None = None,
+        intent_router: ConversationIntentRouter | None = None,
     ) -> None:
         self._retrieval_service = retrieval_service
         self._llm_gateway = llm_gateway
         self._context_builder = context_builder or ContextBuilder()
+        self._intent_router = intent_router or ConversationIntentRouter()
 
     @staticmethod
-    def _build_messages(query_text: str, context_text: str) -> list[ChatMessage]:
+    def _build_conversational_messages(
+        query_text: str,
+        history: list[ChatMessage] | None = None,
+        custom_system_prompt: str | None = None,
+    ) -> list[ChatMessage]:
+        persona = custom_system_prompt.strip() if custom_system_prompt else ""
+        base_rule = (
+            "You are a helpful, polite enterprise AI assistant. Respond naturally and concisely "
+            "to greetings, thanks, or closings without citing or inventing documents."
+        )
+        system_prompt = f"{persona}\n\n{base_rule}" if persona else base_rule
+        return [
+            ChatMessage(role="system", content=system_prompt),
+            *(history or []),
+            ChatMessage(role="user", content=query_text),
+        ]
+
+    @staticmethod
+    def _build_messages(
+        query_text: str,
+        context_text: str,
+        custom_system_prompt: str | None = None,
+        history: list[ChatMessage] | None = None,
+    ) -> list[ChatMessage]:
+        persona = custom_system_prompt.strip() if custom_system_prompt else ""
         if context_text:
-            system_prompt = (
-                "You are an enterprise knowledge assistant. Answer ONLY using the provided "
-                "[Source N] context. Cite supporting sources inline like [Source 1]. If the "
-                "context does not contain enough information, state that clearly without guessing."
+            grounding_rule = (
+                "You are an enterprise knowledge assistant. Use the provided [Source N] context to "
+                "answer questions accurately and cite supporting sources inline like [Source 1]. "
+                "If the context does not contain enough information, state that clearly without "
+                "guessing. If the user is simply greeting or thanking you, respond politely."
             )
+            system_prompt = f"{persona}\n\n{grounding_rule}" if persona else grounding_rule
             user_prompt = f"Context:\n{context_text}\n\nQuestion: {query_text}"
         else:
-            system_prompt = (
-                "You are an enterprise knowledge assistant. No knowledge base documents were "
-                "retrieved for this query. Answer clearly as general ungrounded assistance and "
-                "never claim or fabricate document citations."
+            fallback_rule = (
+                "You are an enterprise knowledge assistant. No knowledge base documents matched or "
+                "were required for this message. Answer naturally as general ungrounded assistance "
+                "and never claim or fabricate document citations."
             )
+            system_prompt = f"{persona}\n\n{fallback_rule}" if persona else fallback_rule
             user_prompt = query_text
 
         return [
             ChatMessage(role="system", content=system_prompt),
+            *(history or []),
             ChatMessage(role="user", content=user_prompt),
         ]
 
@@ -115,8 +146,25 @@ class RAGOrchestrator:
         provider_name: str | None = None,
         model: str | None = None,
         allow_ungrounded_fallback: bool = False,
+        custom_system_prompt: str | None = None,
+        history: list[ChatMessage] | None = None,
     ) -> RAGResponse:
-        """Execute permission-aware RAG; never fabricates sources when retrieval is empty."""
+        """Execute conversational or permission-aware RAG; never fabricates sources."""
+        if self._intent_router.classify_intent(query.query) == "conversational":
+            conversational_reply = await self._llm_gateway.complete(
+                messages=self._build_conversational_messages(
+                    query.query, history=history, custom_system_prompt=custom_system_prompt
+                ),
+                provider_name=provider_name,
+                model=model,
+            )
+            return RAGResponse(
+                answer=conversational_reply,
+                sources=[],
+                citations=[],
+                grounded=False,
+            )
+
         constructed = await self._retrieve_and_build(query, permissions)
 
         if not constructed.selected_chunks:
@@ -135,7 +183,9 @@ class RAGOrchestrator:
                 )
 
             ungrounded_response = await self._llm_gateway.complete(
-                messages=self._build_messages(query.query, ""),
+                messages=self._build_messages(
+                    query.query, "", custom_system_prompt, history=history
+                ),
                 provider_name=provider_name,
                 model=model,
             )
@@ -147,7 +197,9 @@ class RAGOrchestrator:
             )
 
         llm_response = await self._llm_gateway.complete(
-            messages=self._build_messages(query.query, constructed.context_text),
+            messages=self._build_messages(
+                query.query, constructed.context_text, custom_system_prompt, history=history
+            ),
             provider_name=provider_name,
             model=model,
         )
@@ -164,18 +216,43 @@ class RAGOrchestrator:
         permissions: RetrievalPermissions,
         provider_name: str | None = None,
         model: str | None = None,
+        allow_ungrounded_fallback: bool = False,
+        custom_system_prompt: str | None = None,
+        history: list[ChatMessage] | None = None,
     ) -> tuple[list[ChatCitation], bool, AsyncIterator[str]]:
         """Prepare permission-scoped citations and return an async token iterator."""
+        if self._intent_router.classify_intent(query.query) == "conversational":
+            conversational_stream = self._llm_gateway.stream(
+                messages=self._build_conversational_messages(
+                    query.query, history=history, custom_system_prompt=custom_system_prompt
+                ),
+                provider_name=provider_name,
+                model=model,
+            )
+            return [], False, conversational_stream
+
         constructed = await self._retrieve_and_build(query, permissions)
 
         if not constructed.selected_chunks:
+            if not allow_ungrounded_fallback:
 
-            async def _empty_stream() -> AsyncIterator[str]:
-                yield EMPTY_RETRIEVAL_MESSAGE
+                async def _empty_stream() -> AsyncIterator[str]:
+                    yield EMPTY_RETRIEVAL_MESSAGE
 
-            return [], False, _empty_stream()
+                return [], False, _empty_stream()
 
-        messages = self._build_messages(query.query, constructed.context_text)
+            fallback_stream = self._llm_gateway.stream(
+                messages=self._build_messages(
+                    query.query, "", custom_system_prompt, history=history
+                ),
+                provider_name=provider_name,
+                model=model,
+            )
+            return [], False, fallback_stream
+
+        messages = self._build_messages(
+            query.query, constructed.context_text, custom_system_prompt, history=history
+        )
         token_stream = self._llm_gateway.stream(
             messages=messages,
             provider_name=provider_name,

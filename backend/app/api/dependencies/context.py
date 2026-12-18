@@ -1,14 +1,5 @@
-"""Tenant and principal context contracts for dependency injection (implemented by Member 4)."""
+"""Tenant and principal context re-export for dependency injection."""
 
-from uuid import UUID
+from app.core.context import TenantContext
 
-from pydantic import BaseModel
-
-
-class TenantContext(BaseModel):
-    """Authenticated user and tenant scope injected into protected API endpoints."""
-
-    user_id: UUID
-    organization_id: UUID
-    role: str = "member"
-    allowed_knowledge_base_ids: list[UUID] | None = None
+__all__ = ["TenantContext"]

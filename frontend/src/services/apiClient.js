@@ -1,6 +1,14 @@
 import axios from 'axios';
 import { ENV } from '@/utils/env';
 
+export function getAuthHeaders() {
+  if (typeof window === 'undefined') {
+    return {};
+  }
+  const token = window.localStorage.getItem('access_token');
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
 export const apiClient = axios.create({
   baseURL: ENV.API_BASE_URL,
   timeout: 15000,
@@ -11,7 +19,18 @@ export const apiClient = axios.create({
 
 apiClient.interceptors.request.use(
   (config) => {
-    // Member 4 & Member 2: attach bearer token from secure auth state when implemented.
+    const authHeaders = getAuthHeaders();
+    if (authHeaders.Authorization && !config.headers?.Authorization) {
+      config.headers = {
+        ...config.headers,
+        ...authHeaders,
+      };
+    }
+
+    if (config.data instanceof FormData && config.headers) {
+      delete config.headers['Content-Type'];
+    }
+
     return config;
   },
   (error) => Promise.reject(error)

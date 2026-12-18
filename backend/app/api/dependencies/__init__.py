@@ -5,19 +5,26 @@ from uuid import UUID
 
 from fastapi import Depends, Query
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.dependencies.context import TenantContext
 from app.core.config import Settings, get_settings
 from app.core.exceptions import UnauthorizedException
 from app.core.security import decode_token
+from app.db.models import Organization, User
 from app.db.session import get_db
 from app.schemas.common import PaginationParams
+from app.services.agents.service import AgentService
 from app.services.chat.service import ChatService
+from app.services.connectors import ConnectorSyncService, build_default_connector_registry
+from app.services.documents.service import DocumentService
 from app.services.documents.storage import MinIOStorageService, ObjectStorageInterface
 from app.services.embeddings.service import EmbeddingService
+from app.services.knowledge_base.service import KnowledgeBaseService
 from app.services.llm.gateway import LLMGateway
 from app.services.rag.orchestrator import RAGOrchestrator, RetrievalService
+from app.services.rag.search import DocumentSearchService
 from app.services.rag.vector_store import PgVectorSearchService
 
 
@@ -88,9 +95,57 @@ def get_rag_orchestrator(
 def get_chat_service(
     db: Session = Depends(get_db_session),
     rag_orchestrator: RAGOrchestrator = Depends(get_rag_orchestrator),
+    settings: Settings = Depends(get_app_settings),
 ) -> ChatService:
     """Provide request-scoped ChatService instance."""
-    return ChatService(db=db, rag_orchestrator=rag_orchestrator)
+    return ChatService(db=db, rag_orchestrator=rag_orchestrator, settings=settings)
+
+
+def get_agent_service(
+    db: Session = Depends(get_db_session),
+) -> AgentService:
+    """Provide request-scoped AgentService instance."""
+    return AgentService(db=db)
+
+
+def get_document_search_service(
+    db: Session = Depends(get_db_session),
+    retrieval_service: RetrievalService = Depends(get_retrieval_service),
+    settings: Settings = Depends(get_app_settings),
+) -> DocumentSearchService:
+    """Provide request-scoped DocumentSearchService instance."""
+    return DocumentSearchService(
+        db=db,
+        retrieval_service=retrieval_service,
+        settings=settings,
+    )
+
+
+def get_document_service(
+    db: Session = Depends(get_db_session),
+    storage: ObjectStorageInterface = Depends(get_storage_service),
+    settings: Settings = Depends(get_app_settings),
+) -> DocumentService:
+    """Provide request-scoped DocumentService instance."""
+    return DocumentService(db=db, storage=storage, settings=settings)
+
+
+def get_knowledge_base_service(
+    db: Session = Depends(get_db_session),
+    storage: ObjectStorageInterface = Depends(get_storage_service),
+) -> KnowledgeBaseService:
+    """Provide request-scoped KnowledgeBaseService instance."""
+    return KnowledgeBaseService(db=db, storage=storage)
+
+
+def get_connector_sync_service(
+    document_service: DocumentService = Depends(get_document_service),
+) -> ConnectorSyncService:
+    """Provide external connector sync service wired into DocumentService."""
+    return ConnectorSyncService(
+        registry=build_default_connector_registry(),
+        document_service=document_service,
+    )
 
 
 def get_pagination_params(
@@ -103,16 +158,64 @@ def get_pagination_params(
 
 _bearer_scheme = HTTPBearer(auto_error=False)
 
+_DEV_ORG_SLUG = "local-dev-org"
+_DEV_USER_EMAIL = "dev@local.enterprise.ai"
+
+
+def _resolve_or_seed_dev_tenant(db: Session) -> TenantContext:
+    """Resolve or create a persisted local-dev Organization and User for auth-free dev testing."""
+    changed = False
+    org = db.execute(
+        select(Organization).where(Organization.slug == _DEV_ORG_SLUG)
+    ).scalar_one_or_none()
+    if org is None:
+        org = Organization(name="Local Dev Workspace", slug=_DEV_ORG_SLUG)
+        db.add(org)
+        db.flush()
+        changed = True
+
+    user = db.execute(
+        select(User).where(
+            User.organization_id == org.id,
+            User.email == _DEV_USER_EMAIL,
+        )
+    ).scalar_one_or_none()
+    if user is None:
+        user = User(
+            organization_id=org.id,
+            email=_DEV_USER_EMAIL,
+            full_name="Local Developer",
+            hashed_password="dev-placeholder-not-for-login",
+        )
+        db.add(user)
+        db.flush()
+        changed = True
+
+    if changed:
+        db.commit()
+
+    return TenantContext(
+        user_id=user.id,
+        organization_id=org.id,
+        role="admin",
+        allowed_knowledge_base_ids=None,
+    )
+
 
 def get_current_tenant_context(
     credentials: HTTPAuthorizationCredentials | None = Depends(_bearer_scheme),
+    db: Session = Depends(get_db_session),
+    settings: Settings = Depends(get_app_settings),
 ) -> TenantContext:
     """Resolve authenticated TenantContext from JWT Bearer token using core security utils.
 
-    Member 4 extends this dependency with database user/RBAC lookups without changing route
-    signatures.
+    When ALLOW_UNAUTHENTICATED_DEV_CONTEXT=true in APP_ENV='development' and no Authorization
+    header is provided, resolves a persisted local development workspace so features can be
+    tested before Member 4's authentication endpoints are wired.
     """
     if credentials is None or not credentials.credentials:
+        if settings.ALLOW_UNAUTHENTICATED_DEV_CONTEXT and settings.APP_ENV == "development":
+            return _resolve_or_seed_dev_tenant(db)
         raise UnauthorizedException("Authentication credentials were not provided.")
 
     payload = decode_token(credentials.credentials)
@@ -140,11 +243,16 @@ def get_current_tenant_context(
 
 __all__ = [
     "TenantContext",
+    "get_agent_service",
     "get_app_settings",
     "get_chat_service",
+    "get_connector_sync_service",
     "get_current_tenant_context",
     "get_db_session",
+    "get_document_search_service",
+    "get_document_service",
     "get_embedding_service",
+    "get_knowledge_base_service",
     "get_llm_gateway",
     "get_pagination_params",
     "get_rag_orchestrator",

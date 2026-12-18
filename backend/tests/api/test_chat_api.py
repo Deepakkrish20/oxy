@@ -76,12 +76,12 @@ def _seed_chat_fixtures(db_session: Session) -> dict[str, object]:
 
 async def _ingest_sample_chunk(db_session: Session, doc: Document) -> None:
     emb_service = EmbeddingService(
-        provider=LocalHashEmbeddingProvider(model_name="local-hash-v1", dimensions=1536),
-        expected_dimensions=1536,
+        provider=LocalHashEmbeddingProvider(model_name="local-hash-v1", dimensions=768),
+        expected_dimensions=768,
     )
     vec_store = PgVectorSearchService(
         db=db_session,
-        dimensions=1536,
+        dimensions=768,
         expected_model="local-hash-v1",
     )
     ingestion = ChunkIngestionService(emb_service, vec_store)

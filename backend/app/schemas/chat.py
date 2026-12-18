@@ -14,6 +14,10 @@ class ChatQueryRequest(BaseModel):
         default=None,
         description="Existing conversation UUID; omit to start a new conversation.",
     )
+    agent_id: UUID | None = Field(
+        default=None,
+        description="Optional specialized AI agent UUID to apply system prompt and KB scope.",
+    )
     knowledge_base_ids: list[UUID] = Field(
         default_factory=list,
         description="Optional knowledge base UUIDs to scope retrieval.",
@@ -30,6 +34,13 @@ class ChatQueryRequest(BaseModel):
         description="Optional model identifier override.",
     )
     stream: bool = Field(default=False, description="Request SSE streaming token delivery.")
+    allow_general_fallback: bool = Field(
+        default=False,
+        description=(
+            "When true and no documents match retrieval, answer via general ungrounded LLM "
+            "(citations remain empty and grounded remains false)."
+        ),
+    )
 
 
 class ChatCitation(BaseModel):
@@ -60,6 +71,7 @@ class ConversationSummary(BaseModel):
     """Lightweight conversation metadata for sidebar listing."""
 
     id: UUID
+    agent_id: UUID | None = None
     title: str
     model_provider: str | None = None
     model_name: str | None = None

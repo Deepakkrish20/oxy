@@ -85,6 +85,31 @@ class MessageRepository(TenantScopedRepository[Message]):
         )
         return items, total
 
+    def list_recent_by_conversation(
+        self,
+        organization_id: uuid.UUID,
+        conversation_id: uuid.UUID,
+        limit: int = 8,
+    ) -> list[Message]:
+        """Return the latest N messages ordered chronologically (oldest-to-newest)."""
+        if limit <= 0:
+            return []
+        rows = list(
+            self.db.execute(
+                select(Message)
+                .where(
+                    Message.organization_id == organization_id,
+                    Message.conversation_id == conversation_id,
+                )
+                .order_by(Message.sequence_number.desc())
+                .limit(limit)
+            )
+            .scalars()
+            .all()
+        )
+        rows.reverse()
+        return rows
+
     def get_next_sequence_number(
         self, organization_id: uuid.UUID, conversation_id: uuid.UUID
     ) -> int:

@@ -145,21 +145,31 @@ Response: `ApiResponse[PaginatedResponse[ChatMessageResponse]]` ordered by `sequ
 #### 5. `DELETE /api/v1/chat/conversations/{conversation_id}`
 Response: `ApiResponse[{"id": "uuid", "status": "deleted"}]`.
 
-### Documents (`Documents` — Member 3)
-Defined in `backend/app/api/v1/endpoints/documents.py` and `backend/app/schemas/documents.py`:
-- `POST /api/v1/documents/upload` — Body: `DocumentUploadInitRequest` -> `ApiResponse[DocumentUploadResponse]`
+### Documents (`Documents` — Member 3, Implemented)
+Defined in `backend/app/api/v1/endpoints/documents.py` and `backend/app/schemas/documents.py`.
+All `/api/v1/documents/*` routes require `Authorization: Bearer <access_token>`:
+- `POST /api/v1/documents/upload` (`multipart/form-data`: `knowledge_base_id`, `file`, optional `title`) -> `ApiResponse[DocumentUploadResponse]` (stores file in MinIO, creates `Document` row `status="pending"`, queues `app.workers.document_tasks.ingest_document_task`)
 - `GET /api/v1/documents` — Query: `knowledge_base_id` (optional `UUID`), `limit`, `offset` -> `ApiResponse[PaginatedResponse[DocumentSummary]]`
 - `GET /api/v1/documents/{document_id}` — Path: `UUID` -> `ApiResponse[DocumentSummary]`
-- `DELETE /api/v1/documents/{document_id}` — Path: `UUID` -> `ApiResponse[dict[str, str]]`
+- `DELETE /api/v1/documents/{document_id}` — Path: `UUID` -> `ApiResponse[{"id": "uuid", "status": "deleted"}]` (removes DB record, cascaded chunks, and MinIO object)
 
-### Knowledge Bases (`Knowledge Bases` — Member 3 & Member 1)
-Defined in `backend/app/api/v1/endpoints/knowledge_bases.py` and `backend/app/schemas/knowledge_base.py`:
-- `POST /api/v1/knowledge-bases` — Body: `KnowledgeBaseCreateRequest` -> `ApiResponse[KnowledgeBaseResponse]`
-- `GET /api/v1/knowledge-bases` — Query: `limit`, `offset` -> `ApiResponse[PaginatedResponse[KnowledgeBaseResponse]]`
+Supported formats: `.pdf` (`PyMuPDF`), `.docx` (`python-docx`), `.pptx` (`python-pptx`), `.csv` / `.xlsx` (`pandas`), `.txt`, `.md`.
+
+### Knowledge Bases (`Knowledge Bases` — Implemented)
+Defined in `backend/app/api/v1/endpoints/knowledge_bases.py` and `backend/app/schemas/knowledge_base.py`.
+All `/api/v1/knowledge-bases/*` routes require `Authorization: Bearer <access_token>`:
+- `POST /api/v1/knowledge-bases` — Body: `KnowledgeBaseCreateRequest` -> `ApiResponse[KnowledgeBaseResponse]` (`409` on duplicate name in org)
+- `GET /api/v1/knowledge-bases` — Query: `limit`, `offset` -> `ApiResponse[PaginatedResponse[KnowledgeBaseResponse]]` (includes `document_count`)
 - `GET /api/v1/knowledge-bases/{knowledge_base_id}` — Path: `UUID` -> `ApiResponse[KnowledgeBaseResponse]`
 - `PATCH /api/v1/knowledge-bases/{knowledge_base_id}` — Path: `UUID`, Body: `KnowledgeBaseUpdateRequest` -> `ApiResponse[KnowledgeBaseResponse]`
+- `DELETE /api/v1/knowledge-bases/{knowledge_base_id}` — Path: `UUID` -> `ApiResponse[{"id": "uuid", "status": "deleted"}]` (cascades documents/chunks and deletes MinIO objects)
 
-> **Note**: In Phase 7, `/api/v1/chat/*` is implemented with JWT auth (`get_current_tenant_context`), RAG + LLM orchestration, citations, and SSE streaming. Documents and Knowledge Base endpoints remain `501 NOT_IMPLEMENTED` contract stubs until Member 3 implements them.
+### External Connectors (`Connectors` — Implemented)
+Defined in `backend/app/api/v1/endpoints/connectors.py` and `backend/app/schemas/connectors.py`:
+- `GET /api/v1/connectors/types` — Lists available connectors (`web_url`, `github`)
+- `POST /api/v1/connectors/sync` *(requires JWT)* — Fetches external resources and queues them into `DocumentService` (MinIO + Celery + `pgvector`)
+
+> **Note**: `/api/v1/chat/*`, `/api/v1/documents/*`, `/api/v1/knowledge-bases/*`, and `/api/v1/connectors/*` are implemented. `/api/v1/auth/*`, `/api/v1/admin/*`, and `/api/v1/agents/*` remain for their respective phases.
 
 ---
 

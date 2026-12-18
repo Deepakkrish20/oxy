@@ -108,12 +108,12 @@ async def _run_cross_member_e2e(session: Session) -> None:
 
     # 2. Member 3 Chunk Ingestion -> Member 1 Embedding + pgvector storage
     emb_service = EmbeddingService(
-        provider=LocalHashEmbeddingProvider(model_name="local-hash-v1", dimensions=1536),
-        expected_dimensions=1536,
+        provider=LocalHashEmbeddingProvider(model_name="local-hash-v1", dimensions=768),
+        expected_dimensions=768,
     )
     vec_store = PgVectorSearchService(
         db=session,
-        dimensions=1536,
+        dimensions=768,
         expected_model="local-hash-v1",
     )
     ingestion = ChunkIngestionService(emb_service, vec_store)

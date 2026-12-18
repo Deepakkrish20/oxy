@@ -18,6 +18,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.base import Base, TenantScopedMixin, TimestampMixin, UUIDPrimaryKeyMixin
 
 if TYPE_CHECKING:
+    from app.db.models.agent import Agent
     from app.db.models.organization import Organization
     from app.db.models.user import User
 
@@ -33,6 +34,12 @@ class Conversation(Base, UUIDPrimaryKeyMixin, TimestampMixin, TenantScopedMixin)
         nullable=False,
         index=True,
     )
+    agent_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("agents.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     title: Mapped[str] = mapped_column(String(255), default="New Conversation", nullable=False)
     model_provider: Mapped[str | None] = mapped_column(String(80), nullable=True)
     model_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
@@ -40,6 +47,7 @@ class Conversation(Base, UUIDPrimaryKeyMixin, TimestampMixin, TenantScopedMixin)
 
     organization: Mapped["Organization"] = relationship(back_populates="conversations")
     user: Mapped["User"] = relationship(back_populates="conversations")
+    agent: Mapped["Agent | None"] = relationship(back_populates="conversations")
     messages: Mapped[list["Message"]] = relationship(
         back_populates="conversation",
         cascade="all, delete-orphan",

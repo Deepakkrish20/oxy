@@ -8,6 +8,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
 
 if TYPE_CHECKING:
+    from app.db.models.agent import Agent
     from app.db.models.conversation import Conversation, Message
     from app.db.models.knowledge import Document, DocumentChunk, KnowledgeBase
     from app.db.models.user import Role, User
@@ -41,5 +42,8 @@ class Organization(Base, UUIDPrimaryKeyMixin, TimestampMixin):
         back_populates="organization", cascade="all, delete-orphan"
     )
     messages: Mapped[list["Message"]] = relationship(
+        back_populates="organization", cascade="all, delete-orphan"
+    )
+    agents: Mapped[list["Agent"]] = relationship(
         back_populates="organization", cascade="all, delete-orphan"
     )
