@@ -106,6 +106,20 @@ class AnthropicCompatibleLLMProvider(HttpLLMProviderBase):
                 if delta:
                     yield delta
 
+    async def list_models(self) -> list[str]:
+        return [
+            m
+            for m in dict.fromkeys(
+                [
+                    self.default_model,
+                    "claude-3-5-sonnet-latest",
+                    "claude-3-5-haiku-latest",
+                    "claude-3-opus-latest",
+                ]
+            )
+            if m
+        ]
+
     async def check_health(self) -> dict[str, Any]:
         return {
             "status": "configured" if bool(self._api_key) else "unconfigured",

@@ -84,12 +84,24 @@ class OllamaLLMProvider(HttpLLMProviderBase):
             if token:
                 yield token
 
+    async def list_models(self) -> list[str]:
+        try:
+            data = await self._get_json("/api/tags", timeout_override=3.0)
+            all_models = [m.get("name") for m in data.get("models", []) if m.get("name")]
+            chat_models = [m for m in all_models if "embed" not in m.lower()]
+            discovered = chat_models or all_models
+            if self.default_model and self.default_model not in discovered:
+                return [self.default_model, *discovered]
+            return discovered or ([self.default_model] if self.default_model else [])
+        except Exception:
+            return [self.default_model] if self.default_model else []
+
     async def check_health(self) -> dict[str, Any]:
         try:
             async with self._client(timeout_override=3.0) as client:
                 response = await client.get(f"{self._base_url}/api/tags")
                 response.raise_for_status()
-                models = [m.get("name") for m in response.json().get("models", [])]
+                models = [m.get("name") for m in response.json().get("models", []) if m.get("name")]
                 return {
                     "status": "healthy",
                     "provider": self.provider_name,

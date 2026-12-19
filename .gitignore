@@ -33,6 +33,7 @@ yarn-debug.log*
 pnpm-debug.log*
 
 # Local Data & Storage (Never commit uploaded documents or DB volumes)
+onyx-reference/
 storage/
 uploads/
 tmp/

@@ -22,7 +22,7 @@ def test_openapi_schema_and_docs_expose_v1_contracts() -> None:
     spec = schema_resp.json()
 
     tag_names = {tag["name"] for tag in spec.get("tags", [])}
-    assert {"Health", "Chat", "Documents", "Knowledge Bases"}.issubset(tag_names)
+    assert {"Health", "Chat", "Documents", "Knowledge Bases", "Connectors"}.issubset(tag_names)
 
     paths = set(spec.get("paths", {}).keys())
     expected_paths = {
@@ -36,6 +36,8 @@ def test_openapi_schema_and_docs_expose_v1_contracts() -> None:
         "/api/v1/documents/{document_id}",
         "/api/v1/knowledge-bases",
         "/api/v1/knowledge-bases/{knowledge_base_id}",
+        "/api/v1/connectors/types",
+        "/api/v1/connectors/sync",
     }
     assert expected_paths.issubset(paths)
     assert "ErrorResponse" in spec["components"]["schemas"]
@@ -61,51 +63,25 @@ def test_validation_errors_return_standardized_422_envelope() -> None:
     try:
         client = TestClient(app)
 
-        # Empty message rejected by ChatQueryRequest
         chat_resp = client.post("/api/v1/chat/completions", json={"message": ""})
         assert chat_resp.status_code == 422
         assert chat_resp.json()["success"] is False
         assert chat_resp.json()["error"]["code"] == "VALIDATION_ERROR"
         assert isinstance(chat_resp.json()["error"]["details"], list)
 
-        # Out-of-range pagination rejected by get_pagination_params
         page_resp = client.get("/api/v1/chat/conversations?limit=500")
         assert page_resp.status_code == 422
         assert page_resp.json()["error"]["code"] == "VALIDATION_ERROR"
 
-        # Invalid UUID path parameter rejected
         doc_resp = client.get("/api/v1/documents/not-a-uuid")
         assert doc_resp.status_code == 422
         assert doc_resp.json()["error"]["code"] == "VALIDATION_ERROR"
 
-        # Too-short knowledge base name rejected
         kb_resp = client.post("/api/v1/knowledge-bases", json={"name": "A"})
         assert kb_resp.status_code == 422
         assert kb_resp.json()["error"]["code"] == "VALIDATION_ERROR"
     finally:
         app.dependency_overrides.clear()
-
-
-def test_valid_contract_requests_return_501_not_implemented() -> None:
-    client = TestClient(app)
-
-    upload_resp = client.post(
-        "/api/v1/documents/upload",
-        json={
-            "knowledge_base_id": str(uuid.uuid4()),
-            "title": "policy.pdf",
-            "content_type": "application/pdf",
-        },
-    )
-    assert upload_resp.status_code == 501
-    assert upload_resp.json()["error"]["code"] == "NOT_IMPLEMENTED"
-
-    kb_resp = client.post(
-        "/api/v1/knowledge-bases",
-        json={"name": "Engineering Docs", "description": "Architecture references"},
-    )
-    assert kb_resp.status_code == 501
-    assert kb_resp.json()["error"]["code"] == "NOT_IMPLEMENTED"
 
 
 def test_tenant_scoped_repository_crud_conventions(db_session: Session) -> None:

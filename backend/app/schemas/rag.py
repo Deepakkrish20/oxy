@@ -28,6 +28,7 @@ class RetrievalQueryDTO(BaseModel):
     top_k: int = Field(default=5, ge=1, le=50)
     metadata_filters: dict[str, str | int | float | bool] = Field(default_factory=dict)
     min_score: float | None = Field(default=None, ge=-1.0, le=1.0)
+    include_hidden: bool = Field(default=False)
 
 
 class RetrievedChunkDTO(BaseModel):

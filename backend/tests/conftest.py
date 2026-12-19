@@ -12,6 +12,11 @@ os.environ.setdefault("MINIO_ACCESS_KEY", "test-minio-key")
 os.environ.setdefault("MINIO_SECRET_KEY", "test-minio-secret")
 os.environ.setdefault("MINIO_BUCKET", "test-bucket")
 os.environ.setdefault("CORS_ORIGINS", "http://localhost:5173")
+os.environ.setdefault("EMBEDDING_PROVIDER", "local_hash")
+os.environ.setdefault("EMBEDDING_MODEL_NAME", "local-hash-v1")
+os.environ.setdefault("EMBEDDING_DIMENSIONS", "768")
+os.environ.setdefault("RAG_MIN_SIMILARITY_SCORE", "0.25")
+os.environ.setdefault("ALLOW_UNAUTHENTICATED_DEV_CONTEXT", "false")
 
 import pytest
 from sqlalchemy import create_engine

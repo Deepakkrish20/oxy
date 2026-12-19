@@ -1,17 +1,22 @@
-"""Knowledge base API contract routes (Implementation owned by Member 3 & Member 1)."""
+"""Knowledge base CRUD endpoints backed by TenantScopedRepository (Member 3 & Member 1)."""
 
 from uuid import UUID
 
 from fastapi import APIRouter, Depends
 
-from app.api.dependencies import get_pagination_params
-from app.core.exceptions import NotImplementedException
+from app.api.dependencies import (
+    TenantContext,
+    get_current_tenant_context,
+    get_knowledge_base_service,
+    get_pagination_params,
+)
 from app.schemas.common import ApiResponse, PaginatedResponse, PaginationParams
 from app.schemas.knowledge_base import (
     KnowledgeBaseCreateRequest,
     KnowledgeBaseResponse,
     KnowledgeBaseUpdateRequest,
 )
+from app.services.knowledge_base import KnowledgeBaseService
 
 router = APIRouter(prefix="/knowledge-bases", tags=["Knowledge Bases"])
 
@@ -20,48 +25,87 @@ router = APIRouter(prefix="/knowledge-bases", tags=["Knowledge Bases"])
     "",
     response_model=ApiResponse[KnowledgeBaseResponse],
     summary="Create a knowledge base",
-    description="Contract endpoint creating a tenant-scoped knowledge base collection.",
+    description="Create a tenant-scoped knowledge base collection.",
 )
 def create_knowledge_base(
-    _payload: KnowledgeBaseCreateRequest,
+    payload: KnowledgeBaseCreateRequest,
+    tenant: TenantContext = Depends(get_current_tenant_context),
+    kb_service: KnowledgeBaseService = Depends(get_knowledge_base_service),
 ) -> ApiResponse[KnowledgeBaseResponse]:
-    """Validate knowledge base creation payload; persistence deferred to feature phase."""
-    raise NotImplementedException("Knowledge base creation is not yet implemented.")
+    """Create a new knowledge base inside the authenticated organization."""
+    created = kb_service.create_knowledge_base(tenant=tenant, payload=payload)
+    return ApiResponse(success=True, message="Knowledge base created.", data=created)
 
 
 @router.get(
     "",
     response_model=ApiResponse[PaginatedResponse[KnowledgeBaseResponse]],
     summary="List knowledge bases",
-    description="Contract endpoint listing paginated knowledge bases in the current organization.",
+    description="List paginated knowledge bases scoped to the authenticated organization.",
 )
 def list_knowledge_bases(
-    _pagination: PaginationParams = Depends(get_pagination_params),
+    pagination: PaginationParams = Depends(get_pagination_params),
+    tenant: TenantContext = Depends(get_current_tenant_context),
+    kb_service: KnowledgeBaseService = Depends(get_knowledge_base_service),
 ) -> ApiResponse[PaginatedResponse[KnowledgeBaseResponse]]:
-    """Validate pagination; listing logic deferred to feature phase."""
-    raise NotImplementedException("Knowledge base listing is not yet implemented.")
+    """List tenant- and permission-scoped knowledge bases."""
+    page = kb_service.list_knowledge_bases(tenant=tenant, pagination=pagination)
+    return ApiResponse(success=True, data=page)
 
 
 @router.get(
     "/{knowledge_base_id}",
     response_model=ApiResponse[KnowledgeBaseResponse],
     summary="Get a knowledge base",
-    description="Contract endpoint fetching a single tenant-scoped knowledge base by UUID.",
+    description="Fetch one tenant-scoped knowledge base by UUID.",
 )
-def get_knowledge_base(_knowledge_base_id: UUID) -> ApiResponse[KnowledgeBaseResponse]:
-    """Validate knowledge base UUID; lookup logic deferred to feature phase."""
-    raise NotImplementedException("Knowledge base retrieval is not yet implemented.")
+def get_knowledge_base(
+    knowledge_base_id: UUID,
+    tenant: TenantContext = Depends(get_current_tenant_context),
+    kb_service: KnowledgeBaseService = Depends(get_knowledge_base_service),
+) -> ApiResponse[KnowledgeBaseResponse]:
+    """Fetch a single knowledge base."""
+    kb = kb_service.get_knowledge_base(tenant=tenant, knowledge_base_id=knowledge_base_id)
+    return ApiResponse(success=True, data=kb)
 
 
 @router.patch(
     "/{knowledge_base_id}",
     response_model=ApiResponse[KnowledgeBaseResponse],
     summary="Update a knowledge base",
-    description="Contract endpoint updating name or description of a knowledge base.",
+    description="Update name or description of a tenant-scoped knowledge base.",
 )
 def update_knowledge_base(
-    _knowledge_base_id: UUID,
-    _payload: KnowledgeBaseUpdateRequest,
+    knowledge_base_id: UUID,
+    payload: KnowledgeBaseUpdateRequest,
+    tenant: TenantContext = Depends(get_current_tenant_context),
+    kb_service: KnowledgeBaseService = Depends(get_knowledge_base_service),
 ) -> ApiResponse[KnowledgeBaseResponse]:
-    """Validate knowledge base update payload; persistence deferred to feature phase."""
-    raise NotImplementedException("Knowledge base update is not yet implemented.")
+    """Partially update an existing knowledge base."""
+    updated = kb_service.update_knowledge_base(
+        tenant=tenant,
+        knowledge_base_id=knowledge_base_id,
+        payload=payload,
+    )
+    return ApiResponse(success=True, message="Knowledge base updated.", data=updated)
+
+
+@router.delete(
+    "/{knowledge_base_id}",
+    response_model=ApiResponse[dict[str, str]],
+    summary="Delete a knowledge base",
+    description=(
+        "Delete a knowledge base, cascade-delete its documents and chunks, and remove MinIO files."
+    ),
+)
+def delete_knowledge_base(
+    knowledge_base_id: UUID,
+    tenant: TenantContext = Depends(get_current_tenant_context),
+    kb_service: KnowledgeBaseService = Depends(get_knowledge_base_service),
+) -> ApiResponse[dict[str, str]]:
+    """Delete a knowledge base and clean up its stored documents."""
+    kb_service.delete_knowledge_base(tenant=tenant, knowledge_base_id=knowledge_base_id)
+    return ApiResponse(
+        success=True,
+        data={"id": str(knowledge_base_id), "status": "deleted"},
+    )

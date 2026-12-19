@@ -27,5 +27,6 @@ class KnowledgeBaseResponse(BaseModel):
     organization_id: UUID
     name: str
     description: str | None = None
+    document_count: int = Field(default=0, ge=0)
     created_at: datetime
     updated_at: datetime

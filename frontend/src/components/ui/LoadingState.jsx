@@ -5,10 +5,10 @@ export function LoadingState({ message = 'Loading workspace data...' }) {
     <div
       role="status"
       aria-live="polite"
-      className="flex flex-col items-center justify-center rounded-xl border border-slate-200 bg-white p-10 text-center shadow-xs"
+      className="theme-transition onyx-surface flex flex-col items-center justify-center p-10 text-center"
     >
-      <Loader2 className="mb-3 h-7 w-7 animate-spin text-sky-600" />
-      <p className="text-sm font-medium text-slate-700">{message}</p>
+      <Loader2 className="mb-3 h-7 w-7 animate-spin text-[var(--theme-primary-05)]" />
+      <p className="text-sm font-medium text-[var(--text-04)]">{message}</p>
     </div>
   );
 }

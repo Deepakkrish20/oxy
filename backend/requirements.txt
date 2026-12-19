@@ -12,11 +12,19 @@ psycopg[binary]==3.3.10
 pgvector==0.5.1
 
 # Cache & Background Workers
-redis==5.3.1
+redis==6.4.0
 celery==5.7.0
 
-# S3-Compatible Object Storage
+# S3-Compatible Object Storage & Multipart Uploads
 minio==7.2.20
+python-multipart==0.0.36
+
+# Document Parsing (PDF, Word, PowerPoint, CSV/Excel)
+pymupdf==2.2
+python-docx==1.2.0
+python-pptx==1.0.2
+pandas==3.1.2
+openpyxl==3.1.5
 
 # Security & Auth (Python 3.13 compatible replacements for python-jose / passlib)
 PyJWT[crypto]==2.15.1
