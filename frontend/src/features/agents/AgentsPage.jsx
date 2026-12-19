@@ -1,46 +1,108 @@
 import { useMemo, useState } from 'react';
-import { AlertCircle, Bot, Plus, X } from 'lucide-react';
-import agentsHeroDark from '@/assets/agents-hero-dark.jpg';
-import agentsHeroLight from '@/assets/agents-hero-light.jpg';
+import { Link } from 'react-router-dom';
+import { AlertCircle, Bot, Plug, Plus, Search, Slash, X } from 'lucide-react';
 import { ErrorState } from '@/components/ui/ErrorState';
 import { LoadingState } from '@/components/ui/LoadingState';
+import { ROUTES } from '@/constants/routes';
 import { AgentForm } from '@/features/agents/components/AgentForm';
 import { AgentGrid } from '@/features/agents/components/AgentGrid';
 import { SemanticSearchPanel } from '@/features/agents/components/SemanticSearchPanel';
 import {
+  useAgentToolsQuery,
   useAgentsQuery,
   useCreateAgentMutation,
   useDeleteAgentMutation,
   useSemanticSearchMutation,
   useUpdateAgentMutation,
 } from '@/hooks/useAgentQueries';
+import { useIntegrationsQuery, useSkillsQuery } from '@/hooks/useCustomizeQueries';
+import { useDocumentSetsQuery } from '@/hooks/useDocumentAdminQueries';
 import { useKnowledgeBasesQuery } from '@/hooks/useKnowledgeBaseQueries';
+
+const CATALOG_TABS = [
+  { id: 'all', label: 'All Agents' },
+  { id: 'featured', label: 'Featured' },
+];
 
 export function AgentsPage() {
   const [showForm, setShowForm] = useState(false);
   const [editingAgent, setEditingAgent] = useState(null);
+  const [searchTerm, setSearchTerm] = useState('');
+  const [activeTab, setActiveTab] = useState('all');
   const [apiNotice, setApiNotice] = useState(null);
 
   const agentsQuery = useAgentsQuery();
+  const agentToolsQuery = useAgentToolsQuery();
   const knowledgeBasesQuery = useKnowledgeBasesQuery();
+  const docSetsQuery = useDocumentSetsQuery();
+  const skillsQuery = useSkillsQuery();
+  const integrationsQuery = useIntegrationsQuery();
+
   const createMutation = useCreateAgentMutation();
   const updateMutation = useUpdateAgentMutation();
   const deleteMutation = useDeleteAgentMutation();
   const searchMutation = useSemanticSearchMutation();
 
   const agents = useMemo(() => agentsQuery.data?.data?.items || [], [agentsQuery.data]);
+  const availableTools = useMemo(() => agentToolsQuery.data?.data || [], [agentToolsQuery.data]);
   const knowledgeBases = useMemo(
     () => knowledgeBasesQuery.data?.data?.items || [],
     [knowledgeBasesQuery.data]
   );
+  const documentSets = useMemo(
+    () => docSetsQuery.data?.data?.items || [],
+    [docSetsQuery.data]
+  );
+  const availableSkills = useMemo(() => skillsQuery.data?.data || [], [skillsQuery.data]);
+  const availableIntegrations = useMemo(
+    () => (integrationsQuery.data?.data || []).filter((i) => i.is_enabled),
+    [integrationsQuery.data]
+  );
 
   const knowledgeBaseMap = useMemo(() => {
     const map = {};
-    for (const kb of knowledgeBases) {
+    knowledgeBases.forEach((kb) => {
       map[kb.id] = kb.name;
-    }
+    });
     return map;
   }, [knowledgeBases]);
+
+  const documentSetMap = useMemo(() => {
+    const map = {};
+    documentSets.forEach((ds) => {
+      map[ds.id] = ds.name;
+    });
+    return map;
+  }, [documentSets]);
+
+  const skillMap = useMemo(() => {
+    const map = {};
+    availableSkills.forEach((sk) => {
+      map[sk.id] = sk;
+    });
+    return map;
+  }, [availableSkills]);
+
+  const integrationMap = useMemo(() => {
+    const map = {};
+    availableIntegrations.forEach((item) => {
+      map[item.id] = item;
+    });
+    return map;
+  }, [availableIntegrations]);
+
+  const filteredAgents = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
+    return agents.filter((agent) => {
+      if (activeTab === 'featured' && !agent.is_featured) return false;
+      if (!q) return true;
+      return (
+        agent.name.toLowerCase().includes(q) ||
+        (agent.description || '').toLowerCase().includes(q) ||
+        (agent.system_prompt || '').toLowerCase().includes(q)
+      );
+    });
+  }, [agents, searchTerm, activeTab]);
 
   const handleOpenCreate = () => {
     setEditingAgent(null);
@@ -68,7 +130,7 @@ export function AgentsPage() {
     } catch (error) {
       setApiNotice({
         tone: 'error',
-        text: error.message || 'Failed to save agent configuration.',
+        text: error?.response?.data?.message || error?.message || 'Failed to save agent.',
       });
     }
   };
@@ -80,97 +142,120 @@ export function AgentsPage() {
     } catch (error) {
       setApiNotice({
         tone: 'error',
-        text: error.message || `Failed to delete agent "${agent.name}".`,
+        text: error?.message || `Failed to delete agent "${agent.name}".`,
       });
     }
   };
 
   return (
-    <div className="space-y-6 pb-8">
-      {/* Hero Banner */}
-      <section className="theme-transition relative overflow-hidden rounded-3xl border border-blue-200/80 bg-gradient-to-r from-[#eef5ff] via-[#e4eeff] to-[#d9e8ff] p-6 shadow-xs sm:p-8 dark:border-sky-400/20 dark:bg-gradient-to-r dark:from-[#081533] dark:via-[#0b1d45] dark:to-[#112a63]">
-        <div className="grid items-center gap-6 lg:grid-cols-12">
-          <div className="lg:col-span-7">
-            <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-blue-200 bg-white/80 px-3 py-1 text-xs font-semibold text-blue-700 dark:border-sky-400/30 dark:bg-sky-500/15 dark:text-sky-300">
-              <Bot className="h-3.5 w-3.5" />
-              Specialized Assistants &amp; Semantic Search
-            </div>
-            <h2 className="text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl dark:text-white">
-              AI Agents &amp; Vector Retrieval
-            </h2>
-            <p className="mt-2 max-w-xl text-sm text-slate-600 dark:text-slate-300">
-              Configure domain-specific AI assistants with custom instructions and assigned
-              knowledge bases, or run direct semantic similarity search.
-            </p>
-            <div className="mt-5 flex flex-wrap gap-3">
-              <button
-                type="button"
-                onClick={handleOpenCreate}
-                className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-blue-500 to-blue-600 px-4 py-2.5 text-xs font-semibold text-white shadow-md shadow-blue-500/30 hover:from-blue-600 hover:to-indigo-600 sm:text-sm"
-              >
-                <Plus className="h-4 w-4" />
-                <span>Create AI Agent</span>
-              </button>
-            </div>
+    <div className="mx-auto max-w-6xl space-y-6 pb-10">
+      {/* Studio Header matching Onyx AgentsCatalogPage */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--border-01)] bg-[var(--background-neutral-00)] text-[var(--theme-primary-05)]">
+            <Bot className="h-5 w-5" />
           </div>
-
-          <div className="flex justify-center lg:col-span-5 lg:justify-end">
-            <div className="relative h-40 w-full max-w-xs overflow-hidden rounded-2xl border border-blue-200/70 shadow-md dark:border-sky-400/25">
-              <img
-                src={agentsHeroLight}
-                alt="AI Agents Architecture"
-                className="h-full w-full object-cover dark:hidden"
-              />
-              <img
-                src={agentsHeroDark}
-                alt="AI Agents Architecture"
-                className="hidden h-full w-full object-cover dark:block"
-              />
-            </div>
+          <div>
+            <h1 className="text-xl font-bold tracking-tight text-[var(--text-05)]">
+              Explore Agents
+            </h1>
+            <p className="text-xs text-[var(--text-03)]">
+              Build specialized copilots bound to Knowledge Bases, Document Sets, Slash Skills, and MCP tools.
+            </p>
           </div>
         </div>
 
-        {showForm && (
-          <AgentForm
-            initialAgent={editingAgent}
-            knowledgeBases={knowledgeBases}
-            isSubmitting={createMutation.isPending || updateMutation.isPending}
-            onSubmit={handleFormSubmit}
-            onCancel={() => {
-              setShowForm(false);
-              setEditingAgent(null);
-            }}
+        <div className="flex flex-wrap items-center gap-2">
+          <Link to={ROUTES.CUSTOMIZE_SKILLS} className="cube-btn-secondary text-xs">
+            <Slash className="h-3.5 w-3.5 text-amber-400" />
+            <span>Skills</span>
+          </Link>
+          <Link to={ROUTES.CUSTOMIZE_INTEGRATIONS} className="cube-btn-secondary text-xs">
+            <Plug className="h-3.5 w-3.5 text-emerald-400" />
+            <span>Integrations</span>
+          </Link>
+          <button type="button" onClick={handleOpenCreate} className="cube-btn-primary text-xs">
+            <Plus className="h-3.5 w-3.5" />
+            <span>New Agent</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Filter Toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="relative min-w-64 flex-1 sm:max-w-md">
+          <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-[var(--text-02)]" />
+          <input
+            type="text"
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+            placeholder="Search agents by name, instruction, or specialty..."
+            aria-label="Search AI agents"
+            className="cube-input py-2 !pl-9 text-xs"
           />
-        )}
+        </div>
 
-        {apiNotice && (
-          <div
-            role="status"
-            className={`theme-transition mt-4 flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-xs ${
-              apiNotice.tone === 'error'
-                ? 'border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-500/35 dark:bg-[#381227]/85 dark:text-rose-200'
-                : apiNotice.tone === 'success'
-                  ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-500/35 dark:bg-emerald-950/60 dark:text-emerald-200'
-                  : 'border-blue-200 bg-blue-50 text-blue-800 dark:border-sky-400/30 dark:bg-[#0d1f47] dark:text-sky-200'
-            }`}
-          >
-            <div className="flex items-center gap-2">
-              {apiNotice.tone === 'error' && <AlertCircle className="h-4 w-4 shrink-0" />}
-              <span>{apiNotice.text}</span>
-            </div>
+        <div className="flex items-center gap-1.5">
+          {CATALOG_TABS.map((tab) => (
             <button
+              key={tab.id}
               type="button"
-              onClick={() => setApiNotice(null)}
-              aria-label="Dismiss notice"
-              className="rounded-md p-1 hover:bg-black/5 dark:hover:bg-white/10"
+              onClick={() => setActiveTab(tab.id)}
+              className={`rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors ${
+                activeTab === tab.id
+                  ? 'border-[var(--theme-primary-05)] bg-[var(--theme-primary-05)]/15 text-[var(--theme-primary-04)]'
+                  : 'border-[var(--border-01)] bg-[var(--background-neutral-00)] text-[var(--text-03)] hover:text-[var(--text-05)]'
+              }`}
             >
-              <X className="h-3.5 w-3.5" />
+              {tab.label}
             </button>
-          </div>
-        )}
-      </section>
+          ))}
+        </div>
+      </div>
 
-      {/* Agents Grid */}
+      {showForm && (
+        <AgentForm
+          initialAgent={editingAgent}
+          knowledgeBases={knowledgeBases}
+          documentSets={documentSets}
+          availableTools={availableTools}
+          availableSkills={availableSkills}
+          availableIntegrations={availableIntegrations}
+          isSubmitting={createMutation.isPending || updateMutation.isPending}
+          onSubmit={handleFormSubmit}
+          onCancel={() => {
+            setShowForm(false);
+            setEditingAgent(null);
+          }}
+        />
+      )}
+
+      {apiNotice && (
+        <div
+          role="status"
+          className={`flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-xs ${
+            apiNotice.tone === 'error'
+              ? 'border-rose-500/35 bg-rose-500/10 text-rose-300'
+              : apiNotice.tone === 'success'
+                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                : 'border-[var(--border-01)] bg-[var(--background-tint-01)] text-[var(--text-04)]'
+          }`}
+        >
+          <div className="flex items-center gap-2">
+            {apiNotice.tone === 'error' && <AlertCircle className="h-4 w-4 shrink-0" />}
+            <span>{apiNotice.text}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setApiNotice(null)}
+            aria-label="Dismiss notice"
+            className="opacity-70 hover:opacity-100"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
       {agentsQuery.isLoading ? (
         <LoadingState message="Loading AI agents..." />
       ) : agentsQuery.isError ? (
@@ -181,8 +266,11 @@ export function AgentsPage() {
         />
       ) : (
         <AgentGrid
-          agents={agents}
+          agents={filteredAgents}
           knowledgeBaseMap={knowledgeBaseMap}
+          documentSetMap={documentSetMap}
+          skillMap={skillMap}
+          integrationMap={integrationMap}
           deletingId={deleteMutation.isPending ? deleteMutation.variables : null}
           onEdit={handleOpenEdit}
           onDelete={handleDeleteAgent}

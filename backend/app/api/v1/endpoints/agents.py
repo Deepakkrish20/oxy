@@ -15,7 +15,9 @@ from app.api.dependencies import (
 from app.schemas.agent import (
     AgentChatRequest,
     AgentCreateRequest,
+    AgentPrioritiesUpdateRequest,
     AgentResponse,
+    AgentToolDescriptor,
     AgentUpdateRequest,
 )
 from app.schemas.chat import ChatMessageResponse, ChatQueryRequest
@@ -24,6 +26,19 @@ from app.services.agents import AgentService
 from app.services.chat import ChatService
 
 router = APIRouter(prefix="/agents", tags=["Agents"])
+
+
+@router.get(
+    "/tools",
+    response_model=ApiResponse[list[AgentToolDescriptor]],
+    summary="List authorized agent tools",
+    description="Return built-in free enterprise tools assignable to AI agents.",
+)
+def list_agent_tools(
+    agent_service: AgentService = Depends(get_agent_service),
+) -> ApiResponse[list[AgentToolDescriptor]]:
+    """List built-in tools available for agent orchestration."""
+    return ApiResponse(success=True, data=agent_service.list_available_tools())
 
 
 @router.post(
@@ -61,6 +76,21 @@ def list_agents(
         include_inactive=include_inactive,
     )
     return ApiResponse(success=True, data=page)
+
+
+@router.patch(
+    "/priorities",
+    response_model=ApiResponse[dict[str, int]],
+    summary="Update agent display priorities",
+)
+def update_agent_priorities(
+    payload: AgentPrioritiesUpdateRequest,
+    tenant: TenantContext = Depends(get_current_tenant_context),
+    agent_service: AgentService = Depends(get_agent_service),
+) -> ApiResponse[dict[str, int]]:
+    """Persist display priority ordering for workspace/admin agents."""
+    updated = agent_service.update_priorities(tenant=tenant, payload=payload)
+    return ApiResponse(success=True, message="Agent order updated.", data=updated)
 
 
 @router.get(

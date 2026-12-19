@@ -1,28 +1,41 @@
 """Shared FastAPI dependency injection providers (Auth dependencies owned by Member 4)."""
 
 from collections.abc import Generator
+from datetime import UTC, datetime
 from uuid import UUID
 
 from fastapi import Depends, Query
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from app.api.dependencies.context import TenantContext
 from app.core.config import Settings, get_settings
-from app.core.exceptions import UnauthorizedException
-from app.core.security import decode_token
-from app.db.models import Organization, User
+from app.core.exceptions import ForbiddenException, UnauthorizedException
+from app.core.security import (
+    PAT_PREFIX,
+    SERVICE_KEY_PREFIX,
+    decode_token,
+    hash_bearer_secret,
+)
+from app.db.models import Organization, PersonalAccessToken, ServiceApiKey, User
 from app.db.session import get_db
 from app.schemas.common import PaginationParams
 from app.services.agents.service import AgentService
+from app.services.auth import AdminAccessService, AuthService
 from app.services.chat.service import ChatService
-from app.services.connectors import ConnectorSyncService, build_default_connector_registry
+from app.services.connectors import (
+    ConnectorManagementService,
+    ConnectorSyncService,
+    build_default_connector_registry,
+)
 from app.services.documents.service import DocumentService
 from app.services.documents.storage import MinIOStorageService, ObjectStorageInterface
 from app.services.embeddings.service import EmbeddingService
 from app.services.knowledge_base.service import KnowledgeBaseService
+from app.services.llm.config_service import LLMProviderConfigService
 from app.services.llm.gateway import LLMGateway
+from app.services.projects.service import ProjectService
 from app.services.rag.orchestrator import RAGOrchestrator, RetrievalService
 from app.services.rag.search import DocumentSearchService
 from app.services.rag.vector_store import PgVectorSearchService
@@ -46,6 +59,14 @@ def get_storage_service() -> ObjectStorageInterface:
 def get_llm_gateway() -> LLMGateway:
     """Provide provider-independent LLM gateway instance."""
     return LLMGateway()
+
+
+def get_llm_provider_config_service(
+    db: Session = Depends(get_db_session),
+    settings: Settings = Depends(get_app_settings),
+) -> LLMProviderConfigService:
+    """Provide request-scoped tenant LLM provider management service."""
+    return LLMProviderConfigService(db=db, settings=settings)
 
 
 def get_embedding_service(
@@ -108,6 +129,21 @@ def get_agent_service(
     return AgentService(db=db)
 
 
+def get_auth_service(
+    db: Session = Depends(get_db_session),
+    settings: Settings = Depends(get_app_settings),
+) -> AuthService:
+    """Provide request-scoped AuthService instance."""
+    return AuthService(db=db, settings=settings)
+
+
+def get_admin_access_service(
+    db: Session = Depends(get_db_session),
+) -> AdminAccessService:
+    """Provide request-scoped AdminAccessService instance."""
+    return AdminAccessService(db=db)
+
+
 def get_document_search_service(
     db: Session = Depends(get_db_session),
     retrieval_service: RetrievalService = Depends(get_retrieval_service),
@@ -138,6 +174,14 @@ def get_knowledge_base_service(
     return KnowledgeBaseService(db=db, storage=storage)
 
 
+def get_project_service(
+    db: Session = Depends(get_db_session),
+    document_service: DocumentService = Depends(get_document_service),
+) -> ProjectService:
+    """Provide request-scoped ProjectService instance."""
+    return ProjectService(db=db, document_service=document_service)
+
+
 def get_connector_sync_service(
     document_service: DocumentService = Depends(get_document_service),
 ) -> ConnectorSyncService:
@@ -145,6 +189,20 @@ def get_connector_sync_service(
     return ConnectorSyncService(
         registry=build_default_connector_registry(),
         document_service=document_service,
+    )
+
+
+def get_connector_management_service(
+    db: Session = Depends(get_db_session),
+    sync_service: ConnectorSyncService = Depends(get_connector_sync_service),
+    settings: Settings = Depends(get_app_settings),
+) -> ConnectorManagementService:
+    """Provide saved connector configuration and scheduled sync management service."""
+    return ConnectorManagementService(
+        db=db,
+        registry=build_default_connector_registry(),
+        sync_service=sync_service,
+        settings=settings,
     )
 
 
@@ -218,7 +276,57 @@ def get_current_tenant_context(
             return _resolve_or_seed_dev_tenant(db)
         raise UnauthorizedException("Authentication credentials were not provided.")
 
-    payload = decode_token(credentials.credentials)
+    raw_token = credentials.credentials.strip()
+
+    if raw_token.startswith(PAT_PREFIX):
+        token_hash = hash_bearer_secret(raw_token)
+        pat = (
+            db.execute(
+                select(PersonalAccessToken)
+                .options(joinedload(PersonalAccessToken.user).joinedload(User.role))
+                .where(PersonalAccessToken.token_hash == token_hash)
+            )
+            .scalar_one_or_none()
+        )
+        if pat is None or pat.is_revoked or pat.user is None or not pat.user.is_active:
+            raise UnauthorizedException("Invalid or revoked personal access token.")
+        if pat.expires_at is not None:
+            exp = (
+                pat.expires_at.replace(tzinfo=UTC)
+                if pat.expires_at.tzinfo is None
+                else pat.expires_at
+            )
+            if exp < datetime.now(UTC):
+                raise UnauthorizedException("Personal access token has expired.")
+        pat.last_used_at = datetime.now(UTC)
+        db.flush()
+        role_name = (pat.user.role.name if pat.user.role else "member").lower()
+        return TenantContext(
+            user_id=pat.user_id,
+            organization_id=pat.organization_id,
+            role=role_name,
+            allowed_knowledge_base_ids=None,
+        )
+
+    if raw_token.startswith(SERVICE_KEY_PREFIX):
+        key_hash = hash_bearer_secret(raw_token)
+        svc_key = db.execute(
+            select(ServiceApiKey).where(ServiceApiKey.key_hash == key_hash)
+        ).scalar_one_or_none()
+        if svc_key is None or not svc_key.is_active:
+            raise UnauthorizedException("Invalid or inactive service API key.")
+        svc_key.last_used_at = datetime.now(UTC)
+        db.flush()
+        return TenantContext(
+            user_id=svc_key.created_by_user_id or UUID(int=0),
+            organization_id=svc_key.organization_id,
+            role=svc_key.role.lower(),
+            allowed_knowledge_base_ids=None,
+        )
+
+    payload = decode_token(raw_token)
+    if payload.get("type") == "refresh":
+        raise UnauthorizedException("Refresh tokens cannot be used to authenticate API requests.")
     try:
         user_id = UUID(str(payload["sub"]))
         organization_id = UUID(str(payload["org_id"]))
@@ -241,11 +349,23 @@ def get_current_tenant_context(
     )
 
 
+def require_admin(
+    ctx: TenantContext = Depends(get_current_tenant_context),
+) -> TenantContext:
+    """Enforce administrator role on protected organization management endpoints."""
+    if ctx.role.strip().lower() != "admin":
+        raise ForbiddenException("Administrator privileges are required for this action.")
+    return ctx
+
+
 __all__ = [
     "TenantContext",
+    "get_admin_access_service",
     "get_agent_service",
     "get_app_settings",
+    "get_auth_service",
     "get_chat_service",
+    "get_connector_management_service",
     "get_connector_sync_service",
     "get_current_tenant_context",
     "get_db_session",
@@ -255,8 +375,10 @@ __all__ = [
     "get_knowledge_base_service",
     "get_llm_gateway",
     "get_pagination_params",
+    "get_project_service",
     "get_rag_orchestrator",
     "get_retrieval_service",
     "get_storage_service",
     "get_vector_search_service",
+    "require_admin",
 ]

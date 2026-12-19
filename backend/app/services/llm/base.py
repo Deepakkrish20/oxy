@@ -54,3 +54,7 @@ class LLMProviderInterface(ABC):
     @abstractmethod
     async def check_health(self) -> dict[str, Any]:
         """Verify provider availability."""
+
+    async def list_models(self) -> list[str]:
+        """Return available model identifiers supported by this provider instance."""
+        return [self.default_model] if self.default_model else []

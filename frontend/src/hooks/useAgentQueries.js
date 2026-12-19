@@ -4,8 +4,17 @@ import { searchService } from '@/services/searchService';
 
 export const AGENT_QUERY_KEYS = {
   all: ['agents'],
+  tools: ['agents', 'tools'],
   list: (includeInactive = false) => ['agents', 'list', includeInactive],
 };
+
+export function useAgentToolsQuery(options = {}) {
+  return useQuery({
+    queryKey: AGENT_QUERY_KEYS.tools,
+    queryFn: () => agentsService.listTools(),
+    ...options,
+  });
+}
 
 export function useAgentsQuery({ includeInactive = false } = {}, options = {}) {
   return useQuery({
@@ -31,6 +40,17 @@ export function useUpdateAgentMutation() {
 
   return useMutation({
     mutationFn: ({ id, payload }) => agentsService.updateAgent(id, payload),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: AGENT_QUERY_KEYS.all });
+    },
+  });
+}
+
+export function useUpdateAgentPrioritiesMutation() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (priorities) => agentsService.updateAgentPriorities(priorities),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: AGENT_QUERY_KEYS.all });
     },

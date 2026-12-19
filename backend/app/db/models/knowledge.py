@@ -3,7 +3,18 @@
 import uuid
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import JSON, ForeignKey, Index, Integer, String, Text, UniqueConstraint, Uuid
+from sqlalchemy import (
+    JSON,
+    BigInteger,
+    Boolean,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    Uuid,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base, TenantScopedMixin, TimestampMixin, UUIDPrimaryKeyMixin
@@ -48,6 +59,15 @@ class Document(Base, UUIDPrimaryKeyMixin, TimestampMixin, TenantScopedMixin):
     storage_key: Mapped[str] = mapped_column(String(1024), nullable=False)
     content_type: Mapped[str] = mapped_column(String(255), nullable=False)
     status: Mapped[str] = mapped_column(String(40), default="pending", nullable=False, index=True)
+    file_size_bytes: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    chunk_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    external_source_id: Mapped[str | None] = mapped_column(String(512), nullable=True, index=True)
+    content_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    boost: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    is_hidden: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false", nullable=False, index=True
+    )
 
     organization: Mapped["Organization"] = relationship(back_populates="documents")
     knowledge_base: Mapped["KnowledgeBase"] = relationship(back_populates="documents")
@@ -96,3 +116,73 @@ class DocumentChunk(Base, UUIDPrimaryKeyMixin, TimestampMixin, TenantScopedMixin
     organization: Mapped["Organization"] = relationship(back_populates="document_chunks")
     document: Mapped["Document"] = relationship(back_populates="chunks")
     knowledge_base: Mapped["KnowledgeBase"] = relationship(back_populates="chunks")
+
+
+class DocumentSet(Base, UUIDPrimaryKeyMixin, TimestampMixin, TenantScopedMixin):
+    """Curated collection grouping Knowledge Bases and Connectors with access controls."""
+
+    __tablename__ = "document_sets"
+    __table_args__ = (
+        UniqueConstraint("organization_id", "name", name="uq_document_sets_org_name"),
+    )
+
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    is_public: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default="true", nullable=False
+    )
+    user_ids_json: Mapped[list[str]] = mapped_column(
+        JSON, default=list, server_default="[]", nullable=False
+    )
+    group_ids_json: Mapped[list[str]] = mapped_column(
+        JSON, default=list, server_default="[]", nullable=False
+    )
+    created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), nullable=True
+    )
+
+    organization: Mapped["Organization"] = relationship(back_populates="document_sets")
+    knowledge_base_links: Mapped[list["DocumentSetKnowledgeBase"]] = relationship(
+        back_populates="document_set", cascade="all, delete-orphan"
+    )
+    connector_links: Mapped[list["DocumentSetConnector"]] = relationship(
+        back_populates="document_set", cascade="all, delete-orphan"
+    )
+
+
+class DocumentSetKnowledgeBase(Base):
+    """Join link attaching a KnowledgeBase to a DocumentSet."""
+
+    __tablename__ = "document_set_knowledge_bases"
+
+    document_set_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("document_sets.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    knowledge_base_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("knowledge_bases.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+
+    document_set: Mapped["DocumentSet"] = relationship(back_populates="knowledge_base_links")
+
+
+class DocumentSetConnector(Base):
+    """Join link attaching a ConnectorConfig to a DocumentSet."""
+
+    __tablename__ = "document_set_connectors"
+
+    document_set_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("document_sets.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    connector_config_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("connector_configs.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+
+    document_set: Mapped["DocumentSet"] = relationship(back_populates="connector_links")

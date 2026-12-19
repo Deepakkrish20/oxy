@@ -1,11 +1,24 @@
 import { useEffect, useState } from 'react';
-import { Globe, Loader2, RefreshCw } from 'lucide-react';
+import { CalendarClock, Globe, Loader2, RefreshCw } from 'lucide-react';
+import { ConnectorFields } from '@/features/knowledge-base/components/ConnectorFields';
+import {
+  buildConnectorPayloads,
+  getInitialConnectorFields,
+} from '@/features/knowledge-base/components/connectorPayloadUtils';
 
-export function ConnectorSyncPanel({ connectorTypes, knowledgeBases, isSyncing, onSync }) {
+export function ConnectorSyncPanel({
+  connectorTypes,
+  knowledgeBases,
+  isSyncing,
+  isSavingSchedule,
+  onSync,
+  onSaveConfig,
+}) {
   const [selectedKbId, setSelectedKbId] = useState('');
   const [connectorType, setConnectorType] = useState('');
-  const [sourceUrl, setSourceUrl] = useState('');
-  const [sourceTitle, setSourceTitle] = useState('');
+  const [fields, setFields] = useState({});
+  const [connectionName, setConnectionName] = useState('');
+  const [intervalMinutes, setIntervalMinutes] = useState('60');
 
   useEffect(() => {
     if (!selectedKbId && knowledgeBases.length > 0) {
@@ -15,7 +28,9 @@ export function ConnectorSyncPanel({ connectorTypes, knowledgeBases, isSyncing, 
 
   useEffect(() => {
     if (!connectorType && connectorTypes.length > 0) {
-      setConnectorType(connectorTypes[0].connector_type);
+      const initialType = connectorTypes[0].connector_type;
+      setConnectorType(initialType);
+      setFields(getInitialConnectorFields(initialType));
     }
   }, [connectorTypes, connectorType]);
 
@@ -25,97 +40,129 @@ export function ConnectorSyncPanel({ connectorTypes, knowledgeBases, isSyncing, 
 
   const activeMeta = connectorTypes.find((c) => c.connector_type === connectorType);
 
-  const handleSubmit = (event) => {
-    event.preventDefault();
-    if (!selectedKbId || !connectorType || !sourceUrl.trim()) {
-      return;
-    }
+  const handleTypeChange = (nextType) => {
+    setConnectorType(nextType);
+    setFields(getInitialConnectorFields(nextType));
+  };
 
+  const handleSyncNow = (event) => {
+    event.preventDefault();
+    if (!selectedKbId || !connectorType) return;
+    const { config, credentials } = buildConnectorPayloads(connectorType, fields);
     onSync({
       knowledge_base_id: selectedKbId,
       connector_type: connectorType,
-      config: {
-        url: sourceUrl.trim(),
-        ...(sourceTitle.trim() ? { title: sourceTitle.trim() } : {}),
-      },
+      config: { ...config, ...credentials },
     });
-    setSourceUrl('');
-    setSourceTitle('');
+  };
+
+  const handleSaveSchedule = () => {
+    if (!selectedKbId || !connectorType || !connectionName.trim()) return;
+    const { config, credentials } = buildConnectorPayloads(connectorType, fields);
+    onSaveConfig({
+      knowledge_base_id: selectedKbId,
+      connector_type: connectorType,
+      name: connectionName.trim(),
+      config,
+      credentials,
+      sync_interval_minutes: intervalMinutes ? Number(intervalMinutes) : null,
+      is_enabled: true,
+    });
+    setConnectionName('');
   };
 
   return (
-    <section className="theme-transition rounded-2xl border border-slate-200/85 bg-white/90 p-5 shadow-xs backdrop-blur-xl dark:border-sky-400/18 dark:bg-[#081533]/88 dark:shadow-lg dark:shadow-black/30">
+    <section className="theme-transition onyx-surface p-5">
       <div className="mb-3 flex items-center gap-2.5">
-        <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600 dark:bg-sky-500/15 dark:text-sky-300">
+        <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--theme-primary-01)] text-[var(--theme-primary-05)]">
           <Globe className="h-4.5 w-4.5" />
         </div>
         <div>
-          <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-            External Connector Sync
+          <h3 className="text-sm font-bold text-[var(--text-05)]">
+            External Connector Sync &amp; Scheduling
           </h3>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            {activeMeta?.description || 'Ingest external sources directly into a knowledge base.'}
+          <p className="text-xs text-[var(--text-03)]">
+            {activeMeta?.description ||
+              'Connect Google Drive, Notion, Slack, GitHub, or Web URLs for automatic ingestion.'}
           </p>
         </div>
       </div>
 
-      <form onSubmit={handleSubmit} className="grid gap-3 md:grid-cols-4">
-        <select
-          value={connectorType}
-          onChange={(event) => setConnectorType(event.target.value)}
-          aria-label="Connector type"
-          className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-800 focus:border-blue-500 focus:outline-none dark:border-sky-400/25 dark:bg-[#0d1d42] dark:text-slate-100"
-        >
-          {connectorTypes.map((item) => (
-            <option key={item.connector_type} value={item.connector_type}>
-              {item.display_name}
-            </option>
-          ))}
-        </select>
-
-        <select
-          value={selectedKbId}
-          onChange={(event) => setSelectedKbId(event.target.value)}
-          aria-label="Target knowledge base for sync"
-          className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-800 focus:border-blue-500 focus:outline-none dark:border-sky-400/25 dark:bg-[#0d1d42] dark:text-slate-100"
-        >
-          {knowledgeBases.map((kb) => (
-            <option key={kb.id} value={kb.id}>
-              {kb.name}
-            </option>
-          ))}
-        </select>
-
-        <input
-          type="url"
-          required
-          value={sourceUrl}
-          onChange={(event) => setSourceUrl(event.target.value)}
-          placeholder="https://example.com/docs"
-          aria-label="Source URL"
-          className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 focus:border-blue-500 focus:outline-none dark:border-sky-400/25 dark:bg-[#071128] dark:text-slate-100"
-        />
-
-        <div className="flex gap-2">
-          <input
-            type="text"
-            value={sourceTitle}
-            onChange={(event) => setSourceTitle(event.target.value)}
-            placeholder="Optional title"
-            aria-label="Optional document title"
-            className="min-w-0 flex-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 focus:border-blue-500 focus:outline-none dark:border-sky-400/25 dark:bg-[#071128] dark:text-slate-100"
-          />
-          <button
-            type="submit"
-            disabled={isSyncing || !sourceUrl.trim()}
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-60"
+      <form onSubmit={handleSyncNow} className="space-y-3">
+        <div className="grid gap-3 md:grid-cols-4">
+          <select
+            value={connectorType}
+            onChange={(event) => handleTypeChange(event.target.value)}
+            aria-label="Connector type"
+            className="cube-input text-xs font-medium"
           >
+            {connectorTypes.map((item) => (
+              <option key={item.connector_type} value={item.connector_type}>
+                {item.display_name}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={selectedKbId}
+            onChange={(event) => setSelectedKbId(event.target.value)}
+            aria-label="Target knowledge base for sync"
+            className="cube-input text-xs font-medium"
+          >
+            {knowledgeBases.map((kb) => (
+              <option key={kb.id} value={kb.id}>
+                {kb.name}
+              </option>
+            ))}
+          </select>
+
+          <ConnectorFields connectorType={connectorType} fields={fields} onChange={setFields} />
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-100 pt-3 dark:border-white/[0.07]">
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="text"
+              value={connectionName}
+              onChange={(event) => setConnectionName(event.target.value)}
+              placeholder="Connection name to save & schedule..."
+              aria-label="Saved connector name"
+              className="onyx-input w-56 text-xs"
+            />
+            <select
+              value={intervalMinutes}
+              onChange={(event) => setIntervalMinutes(event.target.value)}
+              aria-label="Sync schedule interval"
+              className="cube-input w-auto text-xs font-medium"
+            >
+              <option value="">Manual Only</option>
+              <option value="15">Every 15 min</option>
+              <option value="60">Every 1 hour</option>
+              <option value="360">Every 6 hours</option>
+              <option value="1440">Daily</option>
+            </select>
+            <button
+              type="button"
+              disabled={isSavingSchedule || !connectionName.trim()}
+              onClick={handleSaveSchedule}
+              className="onyx-btn-secondary disabled:opacity-50"
+            >
+              {isSavingSchedule ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <CalendarClock className="h-3.5 w-3.5 text-[var(--theme-primary-05)]" />
+              )}
+              <span>Save Schedule</span>
+            </button>
+          </div>
+
+          <button type="submit" disabled={isSyncing} className="onyx-btn-primary shrink-0">
             {isSyncing ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
             ) : (
               <RefreshCw className="h-3.5 w-3.5" />
             )}
-            <span>Sync</span>
+            <span>Sync Once Now</span>
           </button>
         </div>
       </form>

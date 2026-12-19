@@ -1,11 +1,26 @@
-import { Activity, Clock, RefreshCw, Server } from 'lucide-react';
-import heroAiDark from '@/assets/hero-ai-dark.jpg';
-import heroBrainLight from '@/assets/hero-brain-light.jpg';
+import { useState } from 'react';
+import {
+  Activity,
+  ArrowRight,
+  Bot,
+  Clock,
+  Cpu,
+  Database,
+  FileText,
+  MessageSquare,
+  RefreshCw,
+  Search,
+  Server,
+  ShieldCheck,
+  Sparkles,
+} from 'lucide-react';
+import { Link, useNavigate } from 'react-router-dom';
 import { ErrorState } from '@/components/ui/ErrorState';
 import { LoadingState } from '@/components/ui/LoadingState';
 import { StatusBadge } from '@/components/ui/StatusBadge';
+import { ROUTES } from '@/constants/routes';
 import { useHealthQuery } from '@/hooks/useHealthQuery';
-import { useAppStore } from '@/store/useAppStore';
+import { useLlmModelsQuery } from '@/hooks/useLlmQueries';
 
 function formatTimestamp(timestamp) {
   if (!timestamp) return 'Just now';
@@ -21,24 +36,37 @@ function formatTimestamp(timestamp) {
     .replace(',', '');
 }
 
+const SAMPLE_QUESTIONS = [
+  'Summarize HR remote work & expense policies',
+  'Compare our Q4 project deliverables across docs',
+  'Show troubleshooting steps from engineering runbooks',
+];
+
 export function DashboardPage() {
-  const { theme } = useAppStore();
+  const navigate = useNavigate();
+  const [heroPrompt, setHeroPrompt] = useState('');
   const { data, isLoading, isError, error, refetch, isFetching, dataUpdatedAt, errorUpdatedAt } =
     useHealthQuery();
+  const modelsQuery = useLlmModelsQuery();
 
   const lastCheckedTs = dataUpdatedAt || errorUpdatedAt || Date.now();
+  const modelCatalog = modelsQuery.data?.data;
+  const activeModelsCount = modelCatalog?.models?.length ?? 0;
+
+  const handleLaunchChat = (promptText) => {
+    const query = (promptText ?? heroPrompt).trim();
+    if (query) {
+      navigate(`${ROUTES.CHAT}?prompt=${encodeURIComponent(query)}`);
+    } else {
+      navigate(ROUTES.CHAT);
+    }
+  };
 
   const heroStatusText = isLoading
     ? 'Checking Platform...'
     : isError
       ? 'Platform Offline'
-      : 'Platform Online';
-
-  const heroStatusStyles = isLoading
-    ? 'border-amber-200/80 bg-amber-50/90 text-amber-700 dark:border-amber-400/30 dark:bg-amber-500/15 dark:text-amber-300'
-    : isError
-      ? 'border-rose-200/80 bg-rose-50/90 text-rose-700 dark:border-rose-400/30 dark:bg-rose-500/15 dark:text-rose-300'
-      : 'border-emerald-200/80 bg-emerald-50/90 text-emerald-700 dark:border-emerald-400/30 dark:bg-emerald-500/15 dark:text-emerald-300';
+      : 'All Services Operational';
 
   const heroDotStyles = isLoading
     ? 'bg-amber-500 shadow-[0_0_8px_rgba(245,158,11,0.75)]'
@@ -47,143 +75,178 @@ export function DashboardPage() {
       : 'bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.85)]';
 
   return (
-    <div className="space-y-6">
-      {/* Overview Hero Card matching Light & Dark reference images */}
-      <section className="theme-transition relative overflow-hidden rounded-2xl border border-blue-200/75 bg-gradient-to-br from-[#f8fbff] via-[#eef4ff] to-[#dceaff] p-6 shadow-sm sm:p-8 dark:border-sky-400/20 dark:bg-gradient-to-br dark:from-[#081329] dark:via-[#0b1b3a] dark:to-[#0f2854] dark:shadow-xl dark:shadow-black/40">
-        {/* Hero Background Artwork & Smooth Left-to-Right Fade */}
-        <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
-          <img
-            src={heroBrainLight}
-            alt=""
-            className={`absolute inset-0 h-full w-full object-cover object-right transition-opacity duration-500 ${
-              theme === 'light' ? 'opacity-95' : 'opacity-0'
-            }`}
-          />
-          <img
-            src={heroAiDark}
-            alt=""
-            className={`absolute inset-0 h-full w-full object-cover object-right transition-opacity duration-500 ${
-              theme === 'dark' ? 'opacity-95' : 'opacity-0'
-            }`}
-          />
-
-          {/* Left readability gradient veil so text stays sharp across breakpoints */}
-          <div className="absolute inset-0 bg-gradient-to-r from-[#f7faff]/95 via-[#f2f6ff]/80 to-transparent sm:via-[#f2f6ff]/55 lg:via-[#f2f6ff]/35 dark:from-[#071126]/95 dark:via-[#08152e]/80 dark:to-transparent dark:sm:via-[#08152e]/55 dark:lg:via-[#08152e]/30" />
-
-          {/* Subtle translucent wave accents at hero bottom */}
-          <svg
-            viewBox="0 0 1100 220"
-            className="absolute bottom-0 left-0 h-28 w-full opacity-70 transition-opacity duration-500 dark:opacity-0"
-            preserveAspectRatio="none"
-          >
-            <path
-              d="M0,175 C260,125 490,215 760,155 C910,120 1020,145 1100,110 L1100,220 L0,220 Z"
-              fill="#bfdbfe"
-              fillOpacity="0.28"
-            />
-          </svg>
-          <svg
-            viewBox="0 0 1100 220"
-            className="absolute bottom-0 left-0 h-28 w-full opacity-0 transition-opacity duration-500 dark:opacity-80"
-            preserveAspectRatio="none"
-          >
-            <path
-              d="M0,175 C260,125 490,215 760,155 C910,120 1020,145 1100,110 L1100,220 L0,220 Z"
-              fill="#1d4ed8"
-              fillOpacity="0.18"
-            />
-          </svg>
-        </div>
-
-        {/* Top-Right Refresh Health Button */}
-        <div className="relative z-10 flex flex-col gap-6 sm:flex-row sm:items-start sm:justify-between">
-          <div className="flex max-w-xl items-stretch gap-4">
-            {/* Vertical glowing accent line */}
-            <div className="w-1 shrink-0 rounded-full bg-gradient-to-b from-blue-500 via-indigo-500 to-blue-300 dark:from-sky-400 dark:via-blue-500 dark:to-sky-400/50" />
+    <div className="space-y-6 pb-8">
+      {/* CUBE Editorial Split Command Hero */}
+      <section className="theme-transition onyx-surface bg-dot-grid relative overflow-hidden p-6 sm:p-9">
+        <div className="relative z-10 grid items-center gap-8 lg:grid-cols-12">
+          {/* Left Hero Copy + Interactive Prompt Dock */}
+          <div className="space-y-5 lg:col-span-7">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span className="inline-flex items-center gap-2 rounded-full border border-[var(--border-01)] bg-[var(--background-tint-01)] px-3 py-1 text-xs font-semibold text-[var(--text-04)]">
+                <span className={`h-2 w-2 rounded-full ${heroDotStyles}`} />
+                {heroStatusText}
+              </span>
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-01)] bg-[var(--theme-primary-00)] px-3 py-1 text-xs font-semibold text-[var(--theme-primary-05)]">
+                <Sparkles className="h-3 w-3" />
+                CUBE Enterprise Platform
+              </span>
+            </div>
 
             <div>
-              <h2 className="text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl dark:text-white">
-                Enterprise AI
-                <span className="block bg-gradient-to-r from-blue-600 via-indigo-600 to-violet-600 bg-clip-text text-transparent dark:from-sky-400 dark:via-blue-400 dark:to-indigo-400">
-                  Knowledge Platform
+              <h1 className="text-3xl font-bold tracking-tight text-[var(--text-05)] sm:text-4xl">
+                Enterprise Knowledge,
+                <span className="block text-[var(--theme-primary-05)]">
+                  Unified &amp; Grounded.
                 </span>
-              </h2>
-              <p className="mt-2.5 max-w-md text-sm leading-relaxed text-slate-600 dark:text-slate-300">
-                Live connectivity check between React frontend, FastAPI backend, and backing
-                services.
+              </h1>
+              <p className="mt-3 max-w-xl text-sm leading-relaxed text-[var(--text-03)]">
+                Search private corporate documents, orchestrate specialized AI agents, and stream
+                verified answers with inline citations across local Ollama and cloud LLM providers.
               </p>
+            </div>
 
-              {/* Status Badge + Pulse Waveform */}
-              <div className="mt-5 flex items-center gap-3">
-                <span
-                  className={`theme-transition inline-flex items-center gap-2 rounded-full border px-3.5 py-1 text-xs font-semibold shadow-xs backdrop-blur-sm ${heroStatusStyles}`}
+            {/* Interactive Prompt Bar */}
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                handleLaunchChat();
+              }}
+              className="theme-transition flex items-center gap-2 rounded-2xl border border-[var(--border-01)] bg-[var(--background-tint-01)] p-1.5 focus-within:border-[var(--theme-primary-05)]"
+            >
+              <Search className="ml-2.5 h-4 w-4 shrink-0 text-[var(--text-02)]" />
+              <input
+                type="text"
+                value={heroPrompt}
+                onChange={(event) => setHeroPrompt(event.target.value)}
+                placeholder="Ask CUBE anything about your company workspace..."
+                aria-label="Ask CUBE anything"
+                className="min-w-0 flex-1 bg-transparent px-2 py-2 text-sm text-[var(--text-05)] placeholder:text-[var(--text-02)] focus:outline-none"
+              />
+              <button type="submit" className="onyx-btn-primary shrink-0 px-4 py-2">
+                <span>Ask AI</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            </form>
+
+            {/* Quick Starter Pills */}
+            <div className="flex flex-wrap items-center gap-2">
+              {SAMPLE_QUESTIONS.map((sample) => (
+                <button
+                  key={sample}
+                  type="button"
+                  onClick={() => handleLaunchChat(sample)}
+                  className="theme-transition inline-flex items-center gap-1.5 rounded-full border border-[var(--border-01)] bg-[var(--background-tint-01)] px-3 py-1 text-[11px] font-medium text-[var(--text-03)] hover:border-[var(--border-02)] hover:text-[var(--text-05)]"
                 >
-                  <span className={`h-2 w-2 rounded-full ${heroDotStyles}`} />
-                  {heroStatusText}
+                  <MessageSquare className="h-3 w-3 text-[var(--theme-primary-05)]" />
+                  <span>{sample}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Right Live Workspace Interactive Preview Card */}
+          <div className="lg:col-span-5">
+            <div className="theme-transition rounded-2xl border border-[var(--border-01)] bg-[var(--background-tint-01)] p-4">
+              <div className="mb-3 flex items-center justify-between border-b border-[var(--border-01)] pb-2.5">
+                <div className="flex items-center gap-2">
+                  <span className="h-2.5 w-2.5 rounded-full bg-[var(--theme-primary-05)]" />
+                  <span className="text-xs font-semibold text-[var(--text-05)]">
+                    Workspace Snapshot
+                  </span>
+                </div>
+                <span className="font-mono text-[10px] text-[var(--text-03)]">
+                  {modelCatalog?.default_provider || 'local'} ·{' '}
+                  {modelCatalog?.default_model || 'ready'}
                 </span>
+              </div>
 
-                <svg
-                  viewBox="0 0 48 24"
-                  className="h-6 w-11 text-teal-500 dark:text-cyan-400"
-                  fill="none"
-                  aria-hidden="true"
+              <div className="grid grid-cols-2 gap-2.5">
+                <Link
+                  to={ROUTES.CHAT}
+                  className="theme-transition group rounded-xl border border-[var(--border-01)] bg-[var(--background-neutral-00)] p-3 hover:border-[var(--border-02)]"
                 >
-                  <path
-                    d="M2 13H11L15 5L19.5 20L24 8L28 16L31 13H46"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                </svg>
+                  <MessageSquare className="h-4 w-4 text-[var(--theme-primary-05)]" />
+                  <p className="mt-2 text-xs font-semibold text-[var(--text-05)]">AI Chat</p>
+                  <p className="mt-0.5 text-[11px] text-[var(--text-03)]">Streaming + Citations</p>
+                </Link>
+
+                <Link
+                  to={ROUTES.DOCUMENTS}
+                  className="theme-transition group rounded-xl border border-[var(--border-01)] bg-[var(--background-neutral-00)] p-3 hover:border-[var(--border-02)]"
+                >
+                  <FileText className="h-4 w-4 text-emerald-500" />
+                  <p className="mt-2 text-xs font-semibold text-[var(--text-05)]">Documents</p>
+                  <p className="mt-0.5 text-[11px] text-[var(--text-03)]">PDF, Word, PPT, CSV</p>
+                </Link>
+
+                <Link
+                  to={ROUTES.KNOWLEDGE_BASE}
+                  className="theme-transition group rounded-xl border border-[var(--border-01)] bg-[var(--background-neutral-00)] p-3 hover:border-[var(--border-02)]"
+                >
+                  <Database className="h-4 w-4 text-indigo-400" />
+                  <p className="mt-2 text-xs font-semibold text-[var(--text-05)]">Connectors</p>
+                  <p className="mt-0.5 text-[11px] text-[var(--text-03)]">
+                    Drive, Notion, Slack, Web
+                  </p>
+                </Link>
+
+                <Link
+                  to={ROUTES.AGENTS}
+                  className="theme-transition group rounded-xl border border-[var(--border-01)] bg-[var(--background-neutral-00)] p-3 hover:border-[var(--border-02)]"
+                >
+                  <Bot className="h-4 w-4 text-amber-500" />
+                  <p className="mt-2 text-xs font-semibold text-[var(--text-05)]">AI Agents</p>
+                  <p className="mt-0.5 text-[11px] text-[var(--text-03)]">
+                    {activeModelsCount} models available
+                  </p>
+                </Link>
+              </div>
+
+              <div className="mt-3 flex items-center justify-between rounded-xl border border-[var(--border-01)] bg-[var(--background-neutral-00)] px-3 py-2 text-[11px]">
+                <span className="inline-flex items-center gap-1.5 font-medium text-[var(--text-04)]">
+                  <ShieldCheck className="h-3.5 w-3.5 text-[var(--theme-primary-05)]" />
+                  Tenant-Isolated Vector Store
+                </span>
+                <span className="font-mono text-[10px] font-semibold text-emerald-500">
+                  pgvector ON
+                </span>
               </div>
             </div>
           </div>
-
-          <button
-            type="button"
-            onClick={() => refetch()}
-            disabled={isFetching}
-            className="theme-transition inline-flex shrink-0 items-center gap-2 self-start rounded-full border border-slate-200/90 bg-white/90 px-4 py-2 text-xs font-semibold text-slate-800 shadow-sm backdrop-blur-md hover:border-blue-300 hover:bg-white disabled:opacity-60 dark:border-blue-400/25 dark:bg-[#0d1c40]/85 dark:text-slate-100 dark:hover:border-blue-400/50 dark:hover:bg-[#132757]"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${isFetching ? 'animate-spin' : ''}`} />
-            Refresh Health
-          </button>
         </div>
       </section>
 
-      {/* Platform Foundation Status Panel */}
-      <section className="theme-transition rounded-2xl border border-slate-200/85 bg-white/85 p-5 shadow-sm backdrop-blur-xl sm:p-6 dark:border-sky-400/15 dark:bg-[#09152c]/88 dark:shadow-xl dark:shadow-black/35">
+      {/* Live Infrastructure & Services Panel */}
+      <section className="theme-transition onyx-surface p-5 sm:p-6">
         <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-3">
-            {/* 3-bar ascending icon matching reference */}
-            <div className="flex h-10 w-10 shrink-0 items-end justify-center gap-1 rounded-xl bg-blue-50/90 p-2.5 dark:bg-blue-500/15">
-              <span className="h-2.5 w-1.5 rounded-sm bg-blue-400 dark:bg-cyan-400" />
-              <span className="h-3.5 w-1.5 rounded-sm bg-blue-500 dark:bg-blue-400" />
-              <span className="h-5 w-1.5 rounded-sm bg-indigo-600 dark:bg-indigo-400" />
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--theme-primary-01)] text-[var(--theme-primary-05)]">
+              <Cpu className="h-5 w-5" />
             </div>
             <div>
-              <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                Platform Foundation Status
-              </h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Real-time status of core services and APIs
+              <h2 className="text-base font-bold text-[var(--text-05)]">
+                Platform Runtime &amp; Dependencies
+              </h2>
+              <p className="text-xs text-[var(--text-03)]">
+                Real-time health telemetry for database, vector search, object storage, and LLMs
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 text-xs font-medium text-slate-500 dark:text-slate-400">
-            <Clock className="h-3.5 w-3.5 text-slate-400 dark:text-slate-400" />
-            <span>Last Checked: {formatTimestamp(lastCheckedTs)}</span>
-            <span
-              className={`h-2 w-2 rounded-full ${
-                isError
-                  ? 'bg-rose-500'
-                  : isLoading || isFetching
-                    ? 'bg-amber-500'
-                    : 'bg-emerald-500'
-              }`}
-            />
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-1.5 text-xs font-medium text-zinc-500 dark:text-zinc-400">
+              <Clock className="h-3.5 w-3.5" />
+              <span>Checked: {formatTimestamp(lastCheckedTs)}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => refetch()}
+              disabled={isFetching}
+              className="onyx-btn-secondary"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${isFetching ? 'animate-spin' : ''}`} />
+              <span>Refresh</span>
+            </button>
           </div>
         </div>
 
@@ -199,24 +262,24 @@ export function DashboardPage() {
 
         {data && (
           <div className="space-y-4">
-            <div className="theme-transition rounded-xl border border-slate-200/80 bg-slate-50/75 p-4 dark:border-blue-500/20 dark:bg-[#0d1c40]/75">
+            <div className="theme-transition onyx-subsurface p-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-3">
-                  <div className="rounded-lg bg-blue-100/80 p-2.5 text-blue-600 dark:bg-blue-500/20 dark:text-cyan-400">
+                  <div className="rounded-lg bg-[var(--theme-primary-01)] p-2.5 text-[var(--theme-primary-05)]">
                     <Activity className="h-5 w-5" />
                   </div>
                   <div>
-                    <h4 className="text-sm font-semibold text-slate-900 dark:text-white">
+                    <h3 className="text-sm font-semibold text-[var(--text-05)]">
                       {data.data.service}
-                    </h4>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                    </h3>
+                    <p className="text-xs text-[var(--text-03)]">
                       v{data.data.version} · {data.data.environment}
                     </p>
                   </div>
                 </div>
-                <p className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
                   {data.message}
-                </p>
+                </span>
               </div>
             </div>
 
@@ -224,17 +287,28 @@ export function DashboardPage() {
               {Object.entries(data.data.dependencies || {}).map(([name, dep]) => (
                 <div
                   key={name}
-                  className="theme-transition rounded-xl border border-slate-200/80 bg-white/90 p-5 shadow-xs dark:border-blue-500/20 dark:bg-[#0d1c40]/75"
+                  className="theme-transition rounded-xl border border-[var(--border-01)] bg-[var(--background-tint-01)] p-4"
                 >
                   <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2 text-slate-800 dark:text-slate-100">
-                      <Server className="h-4 w-4 text-slate-500 dark:text-blue-400" />
+                    <div className="flex items-center gap-2 text-[var(--text-05)]">
+                      <Server className="h-4 w-4 text-[var(--theme-primary-05)]" />
                       <span className="text-sm font-semibold capitalize">{name}</span>
                     </div>
                     <StatusBadge status={dep.status} />
                   </div>
+                  {dep.details?.dialect && (
+                    <p className="mt-2.5 text-[11px] text-zinc-500 dark:text-zinc-400">
+                      Engine: {dep.details.dialect}{' '}
+                      {dep.details.pgvector_enabled ? '· pgvector active' : ''}
+                    </p>
+                  )}
+                  {dep.details?.bucket && (
+                    <p className="mt-2.5 text-[11px] text-zinc-500 dark:text-zinc-400">
+                      Bucket: {dep.details.bucket}
+                    </p>
+                  )}
                   {dep.details?.error && (
-                    <p className="mt-3 break-words text-xs text-rose-600 dark:text-rose-400">
+                    <p className="mt-2.5 break-words text-xs text-rose-600 dark:text-rose-400">
                       {dep.details.error}
                     </p>
                   )}

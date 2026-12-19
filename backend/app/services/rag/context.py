@@ -74,9 +74,15 @@ class ContextBuilder:
         sections: list[str] = []
         citations: list[ChatCitation] = []
         for idx, item in enumerate(selected, start=1):
-            source_title = item.chunk.metadata.get("source") or str(item.chunk.document_id)
+            meta = item.chunk.metadata or {}
+            source_title = meta.get("document_title") or meta.get("title") or meta.get("source")
+            raw_url = meta.get("source_url") or meta.get("url")
+            source_url = str(raw_url) if raw_url else None
+            is_http = bool(source_url and source_url.startswith(("http://", "https://")))
+            source_type = str(meta.get("source_type") or ("web" if is_http else "file"))
+            prompt_label = source_title or str(item.chunk.document_id)
             sections.append(
-                f"[Source {idx} | file={source_title} | chunk={item.chunk.chunk_index}]\n"
+                f"[Source {idx} | file={prompt_label} | chunk={item.chunk.chunk_index}]\n"
                 f"{item.chunk.content}"
             )
             snippet = item.chunk.content.strip()
@@ -89,6 +95,10 @@ class ContextBuilder:
                     chunk_index=item.chunk.chunk_index,
                     score=item.score,
                     snippet=snippet,
+                    document_title=str(source_title) if source_title else None,
+                    content_type=str(meta["content_type"]) if meta.get("content_type") else None,
+                    source_type=source_type,
+                    source_url=source_url,
                 )
             )
 

@@ -4,23 +4,31 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <title>Enterprise AI Knowledge Platform</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Hanken+Grotesk:ital,wght@0,400;0,500;0,600;0,700;1,400&display=swap"
+      rel="stylesheet"
+    />
+    <title>CUBE — Enterprise AI Knowledge Platform</title>
     <script>
       (function () {
         try {
           var saved = localStorage.getItem('enterprise-ai-theme');
-          if (saved === 'dark') {
-            document.documentElement.classList.add('dark');
-            document.documentElement.style.colorScheme = 'dark';
-          } else {
+          if (saved === 'light') {
             document.documentElement.classList.remove('dark');
             document.documentElement.style.colorScheme = 'light';
+          } else {
+            document.documentElement.classList.add('dark');
+            document.documentElement.style.colorScheme = 'dark';
           }
         } catch (e) {}
       })();
     </script>
   </head>
-  <body class="bg-[#f5f8ff] text-slate-900 antialiased transition-colors duration-300 dark:bg-[#040b1e] dark:text-slate-100">
+  <body
+    class="bg-[var(--background-tint-01)] text-[var(--text-04)] antialiased transition-colors duration-200"
+  >
     <div id="root"></div>
     <script type="module" src="/src/main.jsx"></script>
   </body>

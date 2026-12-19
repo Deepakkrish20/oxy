@@ -17,7 +17,12 @@ celery_app = Celery(
     "enterprise_ai_worker",
     broker=settings.CELERY_BROKER_URL,
     backend=settings.CELERY_RESULT_BACKEND,
-    include=["app.workers.tasks", "app.workers.document_tasks"],
+    include=[
+        "app.workers.tasks",
+        "app.workers.document_tasks",
+        "app.workers.connector_tasks",
+        "app.workers.automation_tasks",
+    ],
 )
 
 celery_app.conf.update(
@@ -34,6 +39,18 @@ celery_app.conf.update(
     task_routes={
         "app.workers.tasks.verify_worker_task": {"queue": "default"},
         "app.workers.document_tasks.*": {"queue": "default"},
+        "app.workers.connector_tasks.*": {"queue": "default"},
+        "app.workers.automation_tasks.*": {"queue": "default"},
+    },
+    beat_schedule={
+        "dispatch-due-connector-syncs": {
+            "task": "app.workers.connector_tasks.dispatch_due_connector_syncs_task",
+            "schedule": 60.0,
+        },
+        "dispatch-due-scheduled-automations": {
+            "task": "app.workers.automation_tasks.dispatch_due_automations_task",
+            "schedule": 60.0,
+        },
     },
 )
 

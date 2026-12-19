@@ -52,7 +52,7 @@ class AgentRepository(TenantScopedRepository[Agent]):
                 select(Agent)
                 .options(selectinload(Agent.knowledge_base_links))
                 .where(*filters)
-                .order_by(Agent.created_at.desc())
+                .order_by(Agent.display_priority.asc(), Agent.created_at.desc())
                 .limit(limit)
                 .offset(offset)
             )

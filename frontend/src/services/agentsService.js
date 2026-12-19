@@ -1,6 +1,10 @@
 import { apiClient } from '@/services/apiClient';
 
 export const agentsService = {
+  async listTools() {
+    return apiClient.get('/agents/tools');
+  },
+
   async listAgents({ includeInactive = false, limit = 50, offset = 0 } = {}) {
     return apiClient.get('/agents', {
       params: {
@@ -21,6 +25,10 @@ export const agentsService = {
 
   async updateAgent(agentId, payload) {
     return apiClient.patch(`/agents/${agentId}`, payload);
+  },
+
+  async updateAgentPriorities(priorities) {
+    return apiClient.patch('/agents/priorities', { priorities });
   },
 
   async deleteAgent(agentId) {

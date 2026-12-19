@@ -17,6 +17,8 @@ class SyncedResource:
     content_type: str
     source_url: str
     metadata: dict[str, Any] = field(default_factory=dict)
+    external_id: str | None = None
+    content_hash: str | None = None
 
 
 class ExternalConnectorInterface(ABC):
@@ -25,6 +27,10 @@ class ExternalConnectorInterface(ABC):
     connector_type: str
     display_name: str
     description: str
+
+    def validate_config(self, config: dict[str, Any]) -> None:
+        """Validate connector configuration fields before saving or executing sync."""
+        return None
 
     @abstractmethod
     async def fetch_resources(self, config: dict[str, Any]) -> list[SyncedResource]:

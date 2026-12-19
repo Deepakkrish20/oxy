@@ -1,22 +1,35 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { useSearchParams } from 'react-router-dom';
-import { AlertCircle, Loader2, MessageCircle, Send, Sparkles, Square, X } from 'lucide-react';
-import chatbotDark from '@/assets/chatbot-dark.jpg';
-import chatbotLight from '@/assets/chatbot-light.jpg';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { AlertCircle, CheckCircle2, Loader2, Sparkles, UploadCloud, X } from 'lucide-react';
+import { CubeLogo } from '@/components/brand/CubeLogo';
+import { ROUTES } from '@/constants/routes';
+import { ChatComposer } from '@/features/chat/components/ChatComposer';
 import { ChatMessageBubble } from '@/features/chat/components/ChatMessageBubble';
 import { ChatOptionsBar } from '@/features/chat/components/ChatOptionsBar';
+import { ChatRightPanel } from '@/features/chat/components/ChatRightPanel';
 import { ConversationSidebar } from '@/features/chat/components/ConversationSidebar';
 import { useAgentsQuery } from '@/hooks/useAgentQueries';
 import {
   CHAT_QUERY_KEYS,
+  useActivateBranchMutation,
+  useChatSkillsQuery,
+  useCompactConversationMutation,
   useConversationMessagesQuery,
   useConversationsQuery,
   useDeleteConversationMutation,
+  useEditMessageMutation,
+  useMessageFeedbackMutation,
+  useRegenerateMessageMutation,
   useSendMessageMutation,
+  useUpdateConversationMutation,
 } from '@/hooks/useChatQueries';
+import { useUploadDocumentMutation } from '@/hooks/useDocumentQueries';
 import { useKnowledgeBasesQuery } from '@/hooks/useKnowledgeBaseQueries';
+import { useLlmModelsQuery, usePublicWorkspaceConfigQuery } from '@/hooks/useLlmQueries';
+import { PROJECTS_QUERY_KEYS, useProjectsQuery } from '@/hooks/useProjectQueries';
 import { chatService } from '@/services/chatService';
+import { useAppStore } from '@/store/useAppStore';
 
 const QUICK_PROMPTS = [
   'Summarize the key points from my uploaded documents',
@@ -24,40 +37,118 @@ const QUICK_PROMPTS = [
   'Explain how our RAG workspace handles sources and citations',
 ];
 
+const FOLLOW_UP_CHIPS = [
+  'Summarize this in 3 concise bullet points',
+  'What are the key action items or policy deadlines?',
+  'Which source document gives the most detail?',
+];
+
 export function ChatPage() {
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const [searchParams] = useSearchParams();
-  const [activeConversationId, setActiveConversationId] = useState(null);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const chatResetCounter = useAppStore((state) => state.chatResetCounter);
+  const [activeConversationId, setActiveConversationId] = useState(
+    () => searchParams.get('conversation') || null
+  );
   const [selectedAgentId, setSelectedAgentId] = useState(() => searchParams.get('agentId') || '');
+  const [selectedProjectId, setSelectedProjectId] = useState(
+    () => searchParams.get('projectId') || ''
+  );
+  const [selectedModelKeys, setSelectedModelKeys] = useState([]);
+  const [temperature, setTemperature] = useState(0.2);
+  const [reasoningEffort, setReasoningEffort] = useState('medium');
+  const [selectedSkill, setSelectedSkill] = useState(null);
+  const [pasteTiles, setPasteTiles] = useState([]);
+  const [queuedMessages, setQueuedMessages] = useState([]);
+  const [showHistory, setShowHistory] = useState(false);
+  const [rightPanelOpen, setRightPanelOpen] = useState(false);
+  const [rightPanelTab, setRightPanelTab] = useState('sources');
+  const [focusedSourcesMsgId, setFocusedSourcesMsgId] = useState(null);
+  const [selectedCitation, setSelectedCitation] = useState(null);
+  const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [draft, setDraft] = useState('');
   const [selectedKbIds, setSelectedKbIds] = useState([]);
   const [streamEnabled, setStreamEnabled] = useState(true);
+  const [deepResearchEnabled, setDeepResearchEnabled] = useState(false);
   const [allowGeneralFallback, setAllowGeneralFallback] = useState(true);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [showArchived, setShowArchived] = useState(false);
   const [localMessages, setLocalMessages] = useState([]);
   const [isStreaming, setIsStreaming] = useState(false);
   const [chatError, setChatError] = useState(null);
+  const [chatNotice, setChatNotice] = useState(null);
 
   const abortRef = useRef(null);
   const messagesEndRef = useRef(null);
+  const launchedPromptRef = useRef(false);
+  const sendLatestRef = useRef(null);
 
   const agentsQuery = useAgentsQuery();
-  const conversationsQuery = useConversationsQuery();
+  const conversationsQuery = useConversationsQuery({
+    includeArchived: showArchived,
+    q: searchQuery,
+  });
   const messagesQuery = useConversationMessagesQuery(activeConversationId);
   const knowledgeBasesQuery = useKnowledgeBasesQuery();
+  const projectsQuery = useProjectsQuery();
+  const llmModelsQuery = useLlmModelsQuery();
+  const publicWorkspaceQuery = usePublicWorkspaceConfigQuery();
+  const chatSkillsQuery = useChatSkillsQuery();
   const sendMessageMutation = useSendMessageMutation();
+  const regenerateMutation = useRegenerateMessageMutation();
+  const editMessageMutation = useEditMessageMutation();
+  const activateBranchMutation = useActivateBranchMutation();
+  const compactConversationMutation = useCompactConversationMutation();
+  const updateConversationMutation = useUpdateConversationMutation();
+  const feedbackMutation = useMessageFeedbackMutation();
   const deleteConversationMutation = useDeleteConversationMutation();
+  const uploadDocumentMutation = useUploadDocumentMutation();
 
   const agents = agentsQuery.data?.data?.items || [];
+  const selectedAgent = agents.find((a) => a.id === selectedAgentId) || null;
   const conversations = conversationsQuery.data?.data?.items || [];
   const knowledgeBases = knowledgeBasesQuery.data?.data?.items || [];
+  const projects = projectsQuery.data?.data || [];
+  const activeProject = projects.find((p) => p.id === selectedProjectId) || null;
+  const llmModels = llmModelsQuery.data?.data?.models || [];
+  const chatSkills = chatSkillsQuery.data?.data || [];
   const serverMessages = useMemo(() => messagesQuery.data?.data?.items || [], [messagesQuery.data]);
 
+  const primaryModelKey = selectedModelKeys[0] || '';
+  const [selectedProvider, selectedModel] = primaryModelKey
+    ? primaryModelKey.split('::')
+    : [null, null];
+
+  const isBusy =
+    isStreaming ||
+    sendMessageMutation.isPending ||
+    regenerateMutation.isPending ||
+    editMessageMutation.isPending;
+
   const displayedMessages =
-    isStreaming || sendMessageMutation.isPending || !activeConversationId
+    isBusy || !activeConversationId
       ? localMessages
       : localMessages.length > 0 && localMessages[0]?.conversation_id === activeConversationId
         ? localMessages
         : serverMessages;
+
+  const lastMessage = displayedMessages[displayedMessages.length - 1];
+  const lastAssistantId =
+    lastMessage &&
+    lastMessage.role === 'assistant' &&
+    !lastMessage.id?.toString().startsWith('temp-')
+      ? lastMessage.id
+      : null;
+
+  const targetUploadKb =
+    knowledgeBases.find((kb) => selectedKbIds.includes(kb.id)) || knowledgeBases[0] || null;
+  const scopeLabel =
+    selectedKbIds.length > 0
+      ? `${selectedKbIds.length} KB${selectedKbIds.length > 1 ? 's' : ''} selected`
+      : targetUploadKb
+        ? 'All accessible KBs'
+        : '';
 
   useEffect(() => {
     if (activeConversationId && !isStreaming && serverMessages.length > 0) {
@@ -87,6 +178,7 @@ export function ChatPage() {
     setActiveConversationId(null);
     setLocalMessages([]);
     setChatError(null);
+    setChatNotice(null);
   };
 
   const handleSelectConversation = (conversationId) => {
@@ -95,11 +187,26 @@ export function ChatPage() {
       setIsStreaming(false);
     }
     setChatError(null);
+    setChatNotice(null);
     setLocalMessages([]);
     setActiveConversationId(conversationId);
   };
 
+  const handleUpdateConversation = async (conversationId, payload) => {
+    setChatError(null);
+    try {
+      await updateConversationMutation.mutateAsync({ conversationId, payload });
+      if (payload.is_archived && activeConversationId === conversationId && !showArchived) {
+        setActiveConversationId(null);
+        setLocalMessages([]);
+      }
+    } catch (error) {
+      setChatError(error.message || 'Failed to update conversation.');
+    }
+  };
+
   const handleDeleteConversation = async (conversationId) => {
+    setChatError(null);
     try {
       await deleteConversationMutation.mutateAsync(conversationId);
       if (activeConversationId === conversationId) {
@@ -116,74 +223,43 @@ export function ChatPage() {
     setIsStreaming(false);
   };
 
-  const handleSend = async (promptText) => {
-    const trimmed = (promptText ?? draft).trim();
-    if (!trimmed || isStreaming || sendMessageMutation.isPending) {
-      return;
-    }
-
-    setChatError(null);
-    setDraft('');
-
-    const optimisticUserMsg = {
-      id: `temp-user-${Date.now()}`,
-      conversation_id: activeConversationId,
-      role: 'user',
-      content: trimmed,
-      citations: [],
-      grounded: false,
-    };
-
-    const baseMessages = displayedMessages;
-    const payload = {
-      conversation_id: activeConversationId,
-      agent_id: selectedAgentId || null,
-      knowledge_base_ids: selectedKbIds,
-      message: trimmed,
-      stream: streamEnabled,
-      allow_general_fallback: allowGeneralFallback,
-    };
-
-    if (!streamEnabled) {
-      setLocalMessages([...baseMessages, optimisticUserMsg]);
-      try {
-        const response = await sendMessageMutation.mutateAsync(payload);
-        const assistantMsg = response?.data;
-        if (assistantMsg?.conversation_id) {
-          setActiveConversationId(assistantMsg.conversation_id);
-        }
-        setLocalMessages([...baseMessages, optimisticUserMsg, assistantMsg]);
-      } catch (error) {
-        setLocalMessages(baseMessages);
-        setDraft(trimmed);
-        setChatError(error.message || 'Failed to send message.');
-      }
-      return;
-    }
-
-    const tempAssistantId = `temp-assistant-${Date.now()}`;
-    const optimisticAssistant = {
-      id: tempAssistantId,
-      conversation_id: activeConversationId,
-      role: 'assistant',
-      content: '',
-      citations: [],
-      grounded: false,
-    };
-
-    setLocalMessages([...baseMessages, optimisticUserMsg, optimisticAssistant]);
+  const runStreamTurn = async ({
+    streamFn,
+    tempAssistantId,
+    rollbackMessages,
+    restoreDraft = null,
+    initialConversationId = activeConversationId,
+  }) => {
     setIsStreaming(true);
-
     const controller = new AbortController();
     abortRef.current = controller;
-
     let receivedToken = false;
 
     try {
-      let resolvedConversationId = activeConversationId;
+      let resolvedConversationId = initialConversationId;
 
-      await chatService.streamChatCompletion(payload, {
+      await streamFn({
         signal: controller.signal,
+        onStep: (stepEvt) => {
+          setLocalMessages((prev) =>
+            prev.map((msg) => {
+              if (msg.id !== tempAssistantId) return msg;
+              const existingSteps = Array.isArray(msg.metadata?.run_steps)
+                ? [...msg.metadata.run_steps]
+                : [];
+              const idx = existingSteps.findIndex((s) => s.id === stepEvt?.id);
+              if (idx >= 0) {
+                existingSteps[idx] = stepEvt;
+              } else if (stepEvt) {
+                existingSteps.push(stepEvt);
+              }
+              return {
+                ...msg,
+                metadata: { ...(msg.metadata || {}), run_steps: existingSteps },
+              };
+            })
+          );
+        },
         onMetadata: (meta) => {
           if (meta?.conversation_id) {
             resolvedConversationId = meta.conversation_id;
@@ -197,6 +273,10 @@ export function ChatPage() {
                     conversation_id: meta?.conversation_id || msg.conversation_id,
                     grounded: Boolean(meta?.grounded),
                     citations: Array.isArray(meta?.citations) ? meta.citations : [],
+                    metadata: {
+                      ...(msg.metadata || {}),
+                      ...(Array.isArray(meta?.tool_calls) ? { tool_calls: meta.tool_calls } : {}),
+                    },
                   }
                 : msg
             )
@@ -227,49 +307,479 @@ export function ChatPage() {
         },
       });
 
-      queryClient.invalidateQueries({ queryKey: CHAT_QUERY_KEYS.conversations });
+      queryClient.invalidateQueries({ queryKey: CHAT_QUERY_KEYS.conversationsRoot });
+      queryClient.invalidateQueries({ queryKey: PROJECTS_QUERY_KEYS.all });
       if (resolvedConversationId) {
         queryClient.invalidateQueries({
           queryKey: CHAT_QUERY_KEYS.messages(resolvedConversationId),
         });
       }
+      return resolvedConversationId;
     } catch (error) {
       if (error.name !== 'AbortError') {
         if (!receivedToken) {
-          setLocalMessages(baseMessages);
-          setDraft(trimmed);
+          setLocalMessages(rollbackMessages);
+          if (restoreDraft !== null) {
+            setDraft(restoreDraft);
+          }
         }
         setChatError(error.message || 'Streaming chat failed.');
       }
+      return null;
     } finally {
       setIsStreaming(false);
       abortRef.current = null;
     }
   };
 
-  return (
-    <div className="space-y-4 pb-6">
-      {/* Banner Header matching Rakshana Light/Dark Wave Aesthetic */}
-      <section className="theme-transition relative overflow-hidden rounded-2xl border border-blue-200/80 bg-gradient-to-r from-[#eef5ff] via-[#e4eeff] to-[#dbe9ff] px-5 py-4 shadow-xs sm:px-6 dark:border-sky-400/20 dark:bg-gradient-to-r dark:from-[#081533] dark:via-[#0b1d45] dark:to-[#112a63]">
-        <div className="relative z-10 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3.5">
-            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-blue-500 to-indigo-600 text-white shadow-md shadow-blue-500/30">
-              <MessageCircle className="h-5 w-5" />
-            </div>
-            <div>
-              <h2 className="text-lg font-bold tracking-tight text-slate-900 sm:text-xl dark:text-white">
-                Enterprise AI Chat
-              </h2>
-              <p className="text-xs text-slate-600 sm:text-sm dark:text-slate-300">
-                Ask grounded questions across your indexed knowledge bases with live citations.
-              </p>
-            </div>
-          </div>
-        </div>
-      </section>
+  const handleQueueMessage = (text) => {
+    const trimmed = (text ?? draft).trim();
+    if (!trimmed) return;
+    setQueuedMessages((prev) => {
+      if (prev.length >= 5) return prev;
+      return [
+        ...prev,
+        {
+          id: `queue-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          text: trimmed,
+          skillSlug: selectedSkill?.slug || null,
+          attachments: pasteTiles.map((t) => ({ title: t.title, content: t.content })),
+        },
+      ];
+    });
+    setDraft('');
+    setPasteTiles([]);
+  };
 
-      {/* Main Split Chat Workspace */}
-      <div className="flex flex-col gap-4 lg:flex-row lg:items-stretch">
+  const handleSend = async (promptText, overrideOptions = {}) => {
+    const effectiveDraft = (promptText ?? draft).trim();
+    const tilesToSend = overrideOptions.attachments ?? pasteTiles;
+    if (!effectiveDraft && tilesToSend.length === 0) return;
+    const messageBody =
+      effectiveDraft || `Analyze attached context (${tilesToSend.map((t) => t.title).join(', ')})`;
+
+    if (isBusy) {
+      handleQueueMessage(messageBody);
+      return;
+    }
+
+    setChatError(null);
+    setChatNotice(null);
+    setDraft('');
+    const activeSkillSlug = overrideOptions.skillSlug ?? selectedSkill?.slug ?? null;
+    const attachmentsPayload = tilesToSend.map((t) => ({ title: t.title, content: t.content }));
+    if (!overrideOptions.attachments) {
+      setPasteTiles([]);
+      setSelectedSkill(null);
+    }
+
+    const optimisticUserMsg = {
+      id: `temp-user-${Date.now()}`,
+      conversation_id: activeConversationId,
+      role: 'user',
+      content: messageBody,
+      citations: [],
+      grounded: false,
+      metadata: {
+        ...(activeSkillSlug ? { skill_slug: activeSkillSlug } : {}),
+        ...(attachmentsPayload.length > 0
+          ? {
+              attachments: attachmentsPayload.map((a) => ({
+                title: a.title,
+                char_count: a.content.length,
+              })),
+            }
+          : {}),
+      },
+    };
+
+    const baseMessages = displayedMessages;
+    const basePayload = {
+      conversation_id: activeConversationId,
+      agent_id: selectedAgentId || null,
+      project_id: selectedProjectId || null,
+      knowledge_base_ids: selectedKbIds,
+      message: messageBody,
+      provider: selectedProvider || null,
+      model: selectedModel || null,
+      temperature,
+      reasoning_effort: reasoningEffort,
+      skill_slug: activeSkillSlug,
+      attachments: attachmentsPayload,
+      stream: streamEnabled,
+      deep_research: deepResearchEnabled,
+      allow_general_fallback: allowGeneralFallback,
+    };
+
+    let resolvedConvId = activeConversationId;
+
+    if (!streamEnabled) {
+      setLocalMessages([...baseMessages, optimisticUserMsg]);
+      try {
+        const response = await sendMessageMutation.mutateAsync(basePayload);
+        const assistantMsg = response?.data;
+        if (assistantMsg?.conversation_id) {
+          resolvedConvId = assistantMsg.conversation_id;
+          setActiveConversationId(resolvedConvId);
+        }
+        setLocalMessages([...baseMessages, optimisticUserMsg, assistantMsg]);
+      } catch (error) {
+        setLocalMessages(baseMessages);
+        setDraft(effectiveDraft);
+        setChatError(error.message || 'Failed to send message.');
+        return;
+      }
+    } else {
+      const tempAssistantId = `temp-assistant-${Date.now()}`;
+      const optimisticAssistant = {
+        id: tempAssistantId,
+        conversation_id: activeConversationId,
+        role: 'assistant',
+        content: '',
+        citations: [],
+        grounded: false,
+        metadata: { run_steps: [] },
+      };
+
+      setLocalMessages([...baseMessages, optimisticUserMsg, optimisticAssistant]);
+      resolvedConvId = await runStreamTurn({
+        streamFn: (callbacks) => chatService.streamChatCompletion(basePayload, callbacks),
+        tempAssistantId,
+        rollbackMessages: baseMessages,
+        restoreDraft: effectiveDraft,
+      });
+    }
+
+    // Multi-model comparison: run additional selected comparison models sequentially
+    if (resolvedConvId && selectedModelKeys.length > 1) {
+      for (const extraKey of selectedModelKeys.slice(1)) {
+        const [extraProvider, extraModel] = extraKey.split('::');
+        try {
+          const extraRes = await sendMessageMutation.mutateAsync({
+            ...basePayload,
+            conversation_id: resolvedConvId,
+            provider: extraProvider || null,
+            model: extraModel || null,
+            stream: false,
+          });
+          if (extraRes?.data) {
+            setLocalMessages((prev) => [...prev, extraRes.data]);
+          }
+        } catch (err) {
+          setChatError(err?.message || `Comparison model ${extraModel} failed.`);
+        }
+      }
+      queryClient.invalidateQueries({ queryKey: CHAT_QUERY_KEYS.messages(resolvedConvId) });
+    }
+  };
+
+  const handleEditMessage = async (messageId, newContent) => {
+    if (!activeConversationId || isBusy) return;
+    setChatError(null);
+    const editIdx = displayedMessages.findIndex((m) => m.id === messageId);
+    const basePrefix = editIdx >= 0 ? displayedMessages.slice(0, editIdx) : [];
+    const optimisticUser = {
+      id: `temp-user-edit-${Date.now()}`,
+      conversation_id: activeConversationId,
+      role: 'user',
+      content: newContent,
+      citations: [],
+      grounded: false,
+    };
+
+    const payload = {
+      content: newContent,
+      agent_id: selectedAgentId || null,
+      knowledge_base_ids: selectedKbIds,
+      provider: selectedProvider || null,
+      model: selectedModel || null,
+      temperature,
+      reasoning_effort: reasoningEffort,
+      stream: streamEnabled,
+      allow_general_fallback: allowGeneralFallback,
+    };
+
+    if (!streamEnabled) {
+      setLocalMessages([...basePrefix, optimisticUser]);
+      try {
+        const res = await editMessageMutation.mutateAsync({
+          conversationId: activeConversationId,
+          messageId,
+          payload,
+        });
+        if (res?.data) {
+          setLocalMessages([...basePrefix, optimisticUser, res.data]);
+        }
+      } catch (err) {
+        setChatError(err?.message || 'Failed to edit prompt.');
+      }
+      return;
+    }
+
+    const tempAssistantId = `temp-edit-${Date.now()}`;
+    setLocalMessages([
+      ...basePrefix,
+      optimisticUser,
+      {
+        id: tempAssistantId,
+        conversation_id: activeConversationId,
+        role: 'assistant',
+        content: '',
+        citations: [],
+        grounded: false,
+        metadata: { run_steps: [] },
+      },
+    ]);
+    await runStreamTurn({
+      streamFn: (callbacks) =>
+        chatService.streamEditMessage(activeConversationId, messageId, payload, callbacks),
+      tempAssistantId,
+      rollbackMessages: displayedMessages,
+    });
+  };
+
+  const handleSwitchBranch = async (siblingMessageId) => {
+    if (!activeConversationId || isBusy) return;
+    setChatError(null);
+    try {
+      const res = await activateBranchMutation.mutateAsync({
+        conversationId: activeConversationId,
+        messageId: siblingMessageId,
+      });
+      if (Array.isArray(res?.data)) {
+        setLocalMessages(res.data);
+      }
+    } catch (err) {
+      setChatError(err?.message || 'Failed to switch branch version.');
+    }
+  };
+
+  const handleCompactConversation = async () => {
+    if (!activeConversationId || isBusy) return;
+    setChatError(null);
+    try {
+      const res = await compactConversationMutation.mutateAsync(activeConversationId);
+      const saved = res?.data?.saved_tokens_estimate || 0;
+      const compacted = res?.data?.compacted_messages || 0;
+      setChatNotice(
+        compacted > 0
+          ? `Compacted ${compacted} earlier messages (~${saved} tokens saved).`
+          : 'Conversation already fits cleanly inside active context.'
+      );
+      setTimeout(() => setChatNotice(null), 5000);
+    } catch (err) {
+      setChatError(err?.message || 'Failed to compact conversation.');
+    }
+  };
+
+  const handleRegenerate = async () => {
+    if (!activeConversationId || isStreaming || regenerateMutation.isPending) return;
+    setChatError(null);
+
+    const baseMessages = displayedMessages;
+    const trimmedHistory =
+      baseMessages[baseMessages.length - 1]?.role === 'assistant'
+        ? baseMessages.slice(0, -1)
+        : baseMessages;
+
+    const payload = {
+      agent_id: selectedAgentId || null,
+      knowledge_base_ids: selectedKbIds,
+      provider: selectedProvider || null,
+      model: selectedModel || null,
+      temperature,
+      reasoning_effort: reasoningEffort,
+      stream: streamEnabled,
+      allow_general_fallback: allowGeneralFallback,
+    };
+
+    if (!streamEnabled) {
+      setLocalMessages(trimmedHistory);
+      try {
+        const response = await regenerateMutation.mutateAsync({
+          conversationId: activeConversationId,
+          payload,
+        });
+        setLocalMessages([...trimmedHistory, response?.data]);
+      } catch (error) {
+        setLocalMessages(baseMessages);
+        setChatError(error.message || 'Failed to regenerate response.');
+      }
+      return;
+    }
+
+    const tempAssistantId = `temp-regen-${Date.now()}`;
+    const optimisticAssistant = {
+      id: tempAssistantId,
+      conversation_id: activeConversationId,
+      role: 'assistant',
+      content: '',
+      citations: [],
+      grounded: false,
+    };
+
+    setLocalMessages([...trimmedHistory, optimisticAssistant]);
+    await runStreamTurn({
+      streamFn: (callbacks) =>
+        chatService.streamRegenerateResponse(activeConversationId, payload, callbacks),
+      tempAssistantId,
+      rollbackMessages: baseMessages,
+    });
+  };
+
+  const handleFeedback = async (messageId, nextFeedback) => {
+    setChatError(null);
+    setLocalMessages((prev) =>
+      prev.map((msg) => (msg.id === messageId ? { ...msg, feedback: nextFeedback } : msg))
+    );
+    try {
+      await feedbackMutation.mutateAsync({
+        messageId,
+        payload: { feedback: nextFeedback },
+      });
+    } catch (error) {
+      setChatError(error.message || 'Failed to save feedback.');
+    }
+  };
+
+  const handleQuickUpload = async (file) => {
+    if (!targetUploadKb) {
+      setChatError('Create a Knowledge Base before uploading documents.');
+      return;
+    }
+    setChatError(null);
+    try {
+      await uploadDocumentMutation.mutateAsync({
+        knowledgeBaseId: targetUploadKb.id,
+        file,
+      });
+      setChatNotice(
+        `Uploaded "${file.name}" into "${targetUploadKb.name}". Background indexing has started.`
+      );
+      setTimeout(() => setChatNotice(null), 5000);
+    } catch (error) {
+      setChatError(error.message || 'Quick upload failed.');
+    }
+  };
+
+  sendLatestRef.current = handleSend;
+
+  useEffect(() => {
+    if (!isBusy && queuedMessages.length > 0) {
+      const [nextItem, ...rest] = queuedMessages;
+      setQueuedMessages(rest);
+      sendLatestRef.current?.(nextItem.text, {
+        skillSlug: nextItem.skillSlug,
+        attachments: nextItem.attachments,
+      });
+    }
+  }, [isBusy, queuedMessages]);
+
+  const handleSendQueuedNow = (idx) => {
+    if (isBusy) return;
+    const target = queuedMessages[idx];
+    if (!target) return;
+    setQueuedMessages((prev) => prev.filter((_, i) => i !== idx));
+    handleSend(target.text, {
+      skillSlug: target.skillSlug,
+      attachments: target.attachments,
+    });
+  };
+
+  const handleEditQueued = (idx) => {
+    const target = queuedMessages[idx];
+    if (!target) return;
+    setQueuedMessages((prev) => prev.filter((_, i) => i !== idx));
+    setDraft(target.text);
+  };
+
+  const handleDiscardQueued = (idx) => {
+    setQueuedMessages((prev) => prev.filter((_, i) => i !== idx));
+  };
+
+  useEffect(() => {
+    const convParam = searchParams.get('conversation');
+    if (convParam && convParam !== activeConversationId) {
+      setLocalMessages([]);
+      setChatError(null);
+      setActiveConversationId(convParam);
+    }
+    const agentParam = searchParams.get('agentId');
+    if (agentParam !== null && agentParam !== selectedAgentId) {
+      setSelectedAgentId(agentParam);
+    }
+    const projectParam = searchParams.get('projectId');
+    if (projectParam !== null && projectParam !== selectedProjectId) {
+      setSelectedProjectId(projectParam);
+    }
+  }, [searchParams, activeConversationId, selectedAgentId, selectedProjectId]);
+
+  useEffect(() => {
+    if (chatResetCounter > 0) {
+      abortRef.current?.abort();
+      setIsStreaming(false);
+      setActiveConversationId(null);
+      setSelectedProjectId('');
+      setLocalMessages([]);
+      setChatError(null);
+      setChatNotice(null);
+      setRightPanelOpen(false);
+      setFocusedSourcesMsgId(null);
+      setSelectedCitation(null);
+    }
+  }, [chatResetCounter]);
+
+  const focusedSourcesMessage = useMemo(() => {
+    if (focusedSourcesMsgId) {
+      const found = displayedMessages.find((m) => m.id === focusedSourcesMsgId);
+      if (found) return found;
+    }
+    const withCitations = [...displayedMessages]
+      .reverse()
+      .find((m) => m.role === 'assistant' && Array.isArray(m.citations) && m.citations.length > 0);
+    return withCitations || null;
+  }, [displayedMessages, focusedSourcesMsgId]);
+
+  const totalThreadSources = useMemo(() => {
+    const keys = new Set();
+    displayedMessages.forEach((m) => {
+      if (m.role !== 'assistant' || !Array.isArray(m.citations)) return;
+      m.citations.forEach((c) => keys.add(`${c.document_id}:${c.chunk_index}`));
+    });
+    return keys.size;
+  }, [displayedMessages]);
+
+  const handleOpenSourcesForMessage = (msg) => {
+    if (rightPanelOpen && rightPanelTab === 'sources' && focusedSourcesMsgId === msg.id) {
+      setRightPanelOpen(false);
+      return;
+    }
+    setFocusedSourcesMsgId(msg.id);
+    setRightPanelTab('sources');
+    setRightPanelOpen(true);
+  };
+
+  const handleOpenCitation = (msg, _citIdx, citation) => {
+    setFocusedSourcesMsgId(msg.id);
+    setSelectedCitation(citation);
+    setRightPanelTab('preview');
+    setRightPanelOpen(true);
+  };
+
+  useEffect(() => {
+    const heroPrompt = searchParams.get('prompt');
+    if (heroPrompt && !launchedPromptRef.current) {
+      launchedPromptRef.current = true;
+      const nextParams = new URLSearchParams(searchParams);
+      nextParams.delete('prompt');
+      setSearchParams(nextParams, { replace: true });
+      sendLatestRef.current?.(heroPrompt);
+    }
+  }, [searchParams, setSearchParams]);
+
+  return (
+    <div className="flex h-full min-h-0 flex-col gap-3 lg:flex-row lg:items-stretch">
+      {showHistory && (
         <ConversationSidebar
           conversations={conversations}
           isLoading={conversationsQuery.isLoading}
@@ -277,152 +787,272 @@ export function ChatPage() {
           deletingId={
             deleteConversationMutation.isPending ? deleteConversationMutation.variables : null
           }
+          updatingId={
+            updateConversationMutation.isPending
+              ? updateConversationMutation.variables?.conversationId
+              : null
+          }
+          searchQuery={searchQuery}
+          showArchived={showArchived}
+          onSearchChange={setSearchQuery}
+          onToggleArchived={setShowArchived}
           onSelectConversation={handleSelectConversation}
           onNewChat={handleNewChat}
+          onRenameConversation={(id, title) => handleUpdateConversation(id, { title })}
+          onTogglePinConversation={(id, isPinned) =>
+            handleUpdateConversation(id, { is_pinned: isPinned })
+          }
+          onToggleArchiveConversation={(id, isArchived) =>
+            handleUpdateConversation(id, { is_archived: isArchived })
+          }
           onDeleteConversation={handleDeleteConversation}
         />
+      )}
 
-        {/* Chat Thread & Composer */}
-        <section className="theme-transition flex min-h-[560px] flex-1 flex-col overflow-hidden rounded-2xl border border-slate-200/85 bg-white/90 shadow-sm backdrop-blur-xl dark:border-sky-400/18 dark:bg-[#081533]/88 dark:shadow-xl dark:shadow-black/35">
-          <ChatOptionsBar
-            agents={agents}
-            selectedAgentId={selectedAgentId}
-            onSelectAgent={setSelectedAgentId}
-            knowledgeBases={knowledgeBases}
-            selectedKbIds={selectedKbIds}
-            onToggleKb={handleToggleKb}
-            onClearKbs={() => setSelectedKbIds([])}
-            streamEnabled={streamEnabled}
-            onToggleStream={setStreamEnabled}
-            allowGeneralFallback={allowGeneralFallback}
-            onToggleFallback={setAllowGeneralFallback}
-          />
+      {/* Full-Height CUBE Chat Canvas */}
+      <section
+        onDragOver={(event) => {
+          event.preventDefault();
+          if (!isDraggingFile) setIsDraggingFile(true);
+        }}
+        onDragLeave={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget)) {
+            setIsDraggingFile(false);
+          }
+        }}
+        onDrop={async (event) => {
+          event.preventDefault();
+          setIsDraggingFile(false);
+          const dropped = event.dataTransfer?.files?.[0];
+          if (dropped) {
+            await handleQuickUpload(dropped);
+          }
+        }}
+        className="theme-transition relative flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--background-tint-01)]"
+      >
+        {isDraggingFile && (
+          <div className="pointer-events-none absolute inset-4 z-30 flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-[var(--theme-primary-05)] bg-[var(--background-neutral-00)]/90 text-[var(--text-05)] backdrop-blur-sm">
+            <UploadCloud className="mb-2 h-8 w-8 animate-bounce text-[var(--theme-primary-05)]" />
+            <p className="text-sm font-semibold">Drop document to attach &amp; index</p>
+            <p className="text-xs text-[var(--text-03)]">
+              {targetUploadKb ? `Target KB: ${targetUploadKb.name}` : 'Create a KB first'}
+            </p>
+          </div>
+        )}
 
-          {/* Messages Viewport */}
-          <div className="flex-1 space-y-4 overflow-y-auto p-4 sm:p-6">
+        <ChatOptionsBar
+          showHistory={showHistory}
+          onToggleHistory={() => setShowHistory((prev) => !prev)}
+          activeProject={activeProject}
+          onClearProject={() => setSelectedProjectId('')}
+          agents={agents}
+          selectedAgentId={selectedAgentId}
+          onSelectAgent={setSelectedAgentId}
+          knowledgeBases={knowledgeBases}
+          selectedKbIds={selectedKbIds}
+          onToggleKb={handleToggleKb}
+          onClearKbs={() => setSelectedKbIds([])}
+          streamEnabled={streamEnabled}
+          onToggleStream={setStreamEnabled}
+          allowGeneralFallback={allowGeneralFallback}
+          onToggleFallback={setAllowGeneralFallback}
+          canCompact={Boolean(activeConversationId && displayedMessages.length >= 3)}
+          isCompacting={compactConversationMutation.isPending}
+          onCompact={handleCompactConversation}
+          rightPanelOpen={rightPanelOpen}
+          sourcesCount={totalThreadSources}
+          onToggleRightPanel={() => {
+            setRightPanelTab('sources');
+            setRightPanelOpen((prev) => !prev);
+          }}
+          onSwitchToSearch={() => {
+            const q = draft.trim();
+            navigate(q ? `${ROUTES.SEARCH}?q=${encodeURIComponent(q)}` : ROUTES.SEARCH);
+          }}
+        />
+
+        {/* Scrollable Centered Thread */}
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6">
+          <div className="mx-auto max-w-3xl space-y-4">
             {messagesQuery.isLoading && activeConversationId ? (
-              <div className="flex h-64 items-center justify-center text-sm text-slate-500 dark:text-slate-400">
-                <Loader2 className="mr-2 h-5 w-5 animate-spin text-blue-500" />
+              <div className="flex h-64 items-center justify-center text-sm text-[var(--text-03)]">
+                <Loader2 className="mr-2 h-5 w-5 animate-spin text-[var(--theme-primary-05)]" />
                 Loading conversation history...
               </div>
             ) : displayedMessages.length === 0 ? (
-              <div className="flex h-full flex-col items-center justify-center py-8 text-center">
-                <div className="mb-4 h-28 w-28 overflow-hidden rounded-2xl border border-blue-200/80 shadow-md dark:border-sky-400/30">
-                  <img
-                    src={chatbotLight}
-                    alt="Enterprise AI Assistant"
-                    className="h-full w-full object-cover dark:hidden"
-                  />
-                  <img
-                    src={chatbotDark}
-                    alt="Enterprise AI Assistant"
-                    className="hidden h-full w-full object-cover dark:block"
-                  />
+              <div className="flex min-h-[360px] flex-col items-center justify-center py-8 text-center">
+                <div className="mb-4">
+                  <CubeLogo size="lg" />
                 </div>
-                <h3 className="text-lg font-bold text-slate-900 dark:text-white">
-                  How can I help your team today?
-                </h3>
-                <p className="mt-1 max-w-md text-xs text-slate-600 sm:text-sm dark:text-slate-300">
-                  Select specific knowledge bases above or ask across all accessible documents.
+                <h2 className="text-2xl font-semibold tracking-tight text-[var(--text-05)]">
+                  How can I help?
+                </h2>
+                <p className="mt-1.5 max-w-md text-xs text-[var(--text-03)] sm:text-sm">
+                  Grounded answers with live citations across your enterprise knowledge bases.
                 </p>
 
-                <div className="mt-6 grid w-full max-w-2xl gap-2.5 sm:grid-cols-3">
+                <div className="mt-7 grid w-full max-w-2xl gap-2.5 sm:grid-cols-3">
                   {QUICK_PROMPTS.map((prompt) => (
                     <button
                       key={prompt}
                       type="button"
                       onClick={() => handleSend(prompt)}
-                      className="theme-transition rounded-xl border border-slate-200/90 bg-slate-50/85 p-3 text-left text-xs font-medium text-slate-700 hover:border-blue-300 hover:bg-blue-50/70 dark:border-sky-400/20 dark:bg-[#0d1d42]/80 dark:text-slate-200 dark:hover:border-sky-400/50 dark:hover:bg-[#13295c]"
+                      className="theme-transition rounded-xl border border-[var(--border-01)] bg-[var(--background-neutral-00)] p-3.5 text-left text-xs font-medium text-[var(--text-04)] shadow-[var(--shadow-box-00)] hover:border-[var(--border-02)] hover:text-[var(--text-05)]"
                     >
-                      <Sparkles className="mb-1.5 h-3.5 w-3.5 text-blue-500 dark:text-sky-400" />
+                      <Sparkles className="mb-1.5 h-3.5 w-3.5 text-[var(--theme-primary-05)]" />
                       {prompt}
                     </button>
                   ))}
                 </div>
               </div>
             ) : (
-              displayedMessages.map((msg, idx) => (
-                <ChatMessageBubble
-                  key={msg.id || idx}
-                  message={msg}
-                  isStreaming={isStreaming && idx === displayedMessages.length - 1}
-                />
-              ))
+              <>
+                {displayedMessages.map((msg, idx) => (
+                  <ChatMessageBubble
+                    key={msg.id || idx}
+                    message={msg}
+                    isStreaming={isStreaming && idx === displayedMessages.length - 1}
+                    canRegenerate={Boolean(lastAssistantId && msg.id === lastAssistantId)}
+                    isRegenerating={regenerateMutation.isPending}
+                    isSourcesActive={
+                      rightPanelOpen &&
+                      rightPanelTab === 'sources' &&
+                      focusedSourcesMessage?.id === msg.id
+                    }
+                    onRegenerate={handleRegenerate}
+                    onFeedback={handleFeedback}
+                    onEditMessage={handleEditMessage}
+                    onSwitchBranch={handleSwitchBranch}
+                    onOpenSources={handleOpenSourcesForMessage}
+                    onOpenCitation={handleOpenCitation}
+                    onOpenArtifacts={(msg) => {
+                      setFocusedSourcesMsgId(msg.id);
+                      setRightPanelTab('artifacts');
+                      setRightPanelOpen(true);
+                    }}
+                  />
+                ))}
+
+                {!isStreaming && !sendMessageMutation.isPending && lastAssistantId && (
+                  <div className="flex flex-wrap items-center gap-2 pt-1 pl-11">
+                    {FOLLOW_UP_CHIPS.map((chip) => (
+                      <button
+                        key={chip}
+                        type="button"
+                        onClick={() => handleSend(chip)}
+                        className="theme-transition inline-flex items-center gap-1 rounded-full border border-[var(--border-01)] bg-[var(--background-neutral-00)] px-3 py-1 text-[11px] font-medium text-[var(--text-03)] hover:border-[var(--border-02)] hover:text-[var(--text-05)]"
+                      >
+                        <Sparkles className="h-3 w-3 text-[var(--theme-primary-05)]" />
+                        <span>{chip}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </>
             )}
             <div ref={messagesEndRef} />
           </div>
+        </div>
 
-          {/* Error Notice */}
-          {chatError && (
-            <div
-              role="alert"
-              className="mx-4 mb-2 flex items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs text-rose-800 dark:border-rose-500/35 dark:bg-[#381227]/85 dark:text-rose-200"
+        {/* Upload Notice */}
+        {chatNotice && (
+          <div className="mx-auto mb-2 flex w-full max-w-3xl items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs text-emerald-800 dark:border-emerald-500/35 dark:bg-emerald-950/70 dark:text-emerald-200">
+            <div className="flex items-center gap-2">
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
+              <span>{chatNotice}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setChatNotice(null)}
+              aria-label="Dismiss notice"
+              className="rounded p-0.5 hover:bg-black/5 dark:hover:bg-white/10"
             >
-              <div className="flex items-center gap-2">
-                <AlertCircle className="h-4 w-4 shrink-0" />
-                <span>{chatError}</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setChatError(null)}
-                aria-label="Dismiss error"
-                className="rounded p-0.5 hover:bg-black/5 dark:hover:bg-white/10"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          )}
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
 
-          {/* Composer */}
-          <form
-            onSubmit={(event) => {
-              event.preventDefault();
-              handleSend();
-            }}
-            className="border-t border-slate-200/80 bg-slate-50/75 p-3 sm:p-4 dark:border-sky-400/15 dark:bg-[#071128]/75"
+        {/* Error Notice */}
+        {chatError && (
+          <div
+            role="alert"
+            className="mx-auto mb-2 flex w-full max-w-3xl items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs text-rose-800 dark:border-rose-500/35 dark:bg-[#381227]/85 dark:text-rose-200"
           >
-            <div className="flex items-end gap-2.5">
-              <textarea
-                rows={2}
-                value={draft}
-                onChange={(event) => setDraft(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter' && !event.shiftKey) {
-                    event.preventDefault();
-                    handleSend();
-                  }
-                }}
-                placeholder="Ask a question about your documents..."
-                className="theme-transition flex-1 resize-none rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none dark:border-sky-400/25 dark:bg-[#0d1d42] dark:text-slate-100 dark:placeholder:text-slate-400"
-              />
-
-              {isStreaming ? (
-                <button
-                  type="button"
-                  onClick={handleStopStreaming}
-                  className="inline-flex h-11 items-center gap-1.5 rounded-xl bg-rose-600 px-4 text-xs font-semibold text-white shadow-sm hover:bg-rose-700"
-                >
-                  <Square className="h-3.5 w-3.5" />
-                  <span>Stop</span>
-                </button>
-              ) : (
-                <button
-                  type="submit"
-                  disabled={!draft.trim() || sendMessageMutation.isPending}
-                  className="inline-flex h-11 items-center gap-1.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 px-4 text-xs font-semibold text-white shadow-sm shadow-blue-500/25 hover:from-blue-700 hover:to-indigo-700 disabled:opacity-50"
-                >
-                  {sendMessageMutation.isPending ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <Send className="h-4 w-4" />
-                  )}
-                  <span>Send</span>
-                </button>
-              )}
+            <div className="flex items-center gap-2">
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              <span>{chatError}</span>
             </div>
-          </form>
-        </section>
-      </div>
+            <button
+              type="button"
+              onClick={() => setChatError(null)}
+              aria-label="Dismiss error"
+              className="rounded p-0.5 hover:bg-black/5 dark:hover:bg-white/10"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+
+        <ChatComposer
+          draft={draft}
+          onDraftChange={setDraft}
+          onSend={() => handleSend()}
+          onQueueMessage={handleQueueMessage}
+          queuedMessages={queuedMessages}
+          onSendQueuedNow={handleSendQueuedNow}
+          onEditQueued={handleEditQueued}
+          onDiscardQueued={handleDiscardQueued}
+          onStopStreaming={handleStopStreaming}
+          isStreaming={isStreaming}
+          isPending={
+            sendMessageMutation.isPending ||
+            regenerateMutation.isPending ||
+            editMessageMutation.isPending
+          }
+          isUploading={uploadDocumentMutation.isPending}
+          canUpload={Boolean(targetUploadKb)}
+          targetKbName={targetUploadKb?.name || scopeLabel}
+          onQuickUpload={handleQuickUpload}
+          skills={chatSkills}
+          selectedSkill={selectedSkill}
+          onSelectSkill={setSelectedSkill}
+          agents={agents}
+          selectedAgent={selectedAgent}
+          onSelectAgent={setSelectedAgentId}
+          models={llmModels}
+          selectedModelKeys={selectedModelKeys}
+          onChangeSelectedModels={setSelectedModelKeys}
+          temperature={temperature}
+          onChangeTemperature={setTemperature}
+          reasoningEffort={reasoningEffort}
+          onChangeReasoningEffort={setReasoningEffort}
+          allowTemperatureControl={
+            publicWorkspaceQuery.data?.data?.temperature_override_enabled ?? true
+          }
+          allowReasoningControl={
+            publicWorkspaceQuery.data?.data?.reasoning_override_enabled ?? true
+          }
+          autoModeEnabled={Boolean(publicWorkspaceQuery.data?.data?.auto_mode)}
+          pasteTiles={pasteTiles}
+          onAddPasteTile={(tile) => setPasteTiles((prev) => [...prev.slice(-3), tile])}
+          onRemovePasteTile={(tileId) =>
+            setPasteTiles((prev) => prev.filter((t) => t.id !== tileId))
+          }
+          deepResearchEnabled={deepResearchEnabled}
+          onToggleDeepResearch={setDeepResearchEnabled}
+        />
+      </section>
+
+      <ChatRightPanel
+        open={rightPanelOpen}
+        activeTab={rightPanelTab}
+        onTabChange={setRightPanelTab}
+        onClose={() => setRightPanelOpen(false)}
+        messages={displayedMessages}
+        focusedMessage={focusedSourcesMessage}
+        selectedCitation={selectedCitation}
+        onSelectCitation={setSelectedCitation}
+      />
     </div>
   );
 }

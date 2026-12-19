@@ -8,10 +8,13 @@ from app.schemas.rag import RetrievalQueryDTO, RetrievedChunkDTO
 from app.services.embeddings.service import EmbeddingService
 from app.services.llm.base import ChatMessage, LLMResponse
 from app.services.llm.gateway import LLMGateway
-from app.services.rag.context import ContextBuilder
+from app.services.rag.context import ConstructedContext, ContextBuilder
+from app.services.rag.hybrid_search import HybridSearchService, SearchMode
 from app.services.rag.intent import ConversationIntentRouter
 from app.services.rag.interfaces import RetrievalServiceInterface, VectorSearchInterface
 from app.services.rag.permissions import RetrievalPermissions, apply_permission_filters
+from app.services.rag.reranker import CrossSignalReranker, RerankerInterface
+from app.services.rag.vector_store import PgVectorSearchService
 
 EMPTY_RETRIEVAL_MESSAGE = (
     "I could not find any supporting documents in your permitted knowledge bases to answer this "
@@ -30,32 +33,53 @@ class RAGResponse:
 
 
 class RetrievalService(RetrievalServiceInterface):
-    """Default retrieval service wiring EmbeddingService to VectorSearchInterface."""
+    """Default retrieval service wiring EmbeddingService, Hybrid/Vector Search, and Reranker."""
 
     def __init__(
         self,
         embedding_service: EmbeddingService,
         vector_search: VectorSearchInterface,
+        reranker: RerankerInterface | None = None,
     ) -> None:
         self._embedding_service = embedding_service
         self._vector_search = vector_search
+        self._reranker = reranker or CrossSignalReranker()
+        self._hybrid = (
+            HybridSearchService(embedding_service, vector_search)
+            if isinstance(vector_search, PgVectorSearchService)
+            else None
+        )
 
-    async def retrieve(self, query: RetrievalQueryDTO) -> list[RetrievedChunkDTO]:
-        vectors = await self._embedding_service.generate_embeddings([query.query])
-        if not vectors:
-            return []
-        return await self._vector_search.similarity_search(vectors[0], query)
+    async def retrieve(
+        self,
+        query: RetrievalQueryDTO,
+        mode: SearchMode = "hybrid",
+        use_reranker: bool = True,
+    ) -> list[RetrievedChunkDTO]:
+        if self._hybrid is not None:
+            hits = await self._hybrid.search(query, mode=mode)
+        else:
+            vectors = await self._embedding_service.generate_embeddings([query.query])
+            if not vectors:
+                return []
+            hits = await self._vector_search.similarity_search(vectors[0], query)
+
+        if use_reranker and hits:
+            return await self._reranker.rerank(query.query, hits, top_k=query.top_k)
+        return hits[: query.top_k]
 
     async def retrieve_with_permissions(
         self,
         query: RetrievalQueryDTO,
         permissions: RetrievalPermissions,
+        mode: SearchMode = "hybrid",
+        use_reranker: bool = True,
     ) -> list[RetrievedChunkDTO]:
-        """Enforce mandatory tenant/KB/metadata permissions before vector retrieval."""
+        """Enforce mandatory tenant/KB/metadata permissions before hybrid retrieval & rerank."""
         scoped_query = apply_permission_filters(query, permissions)
         if scoped_query is None:
             return []
-        return await self.retrieve(scoped_query)
+        return await self.retrieve(scoped_query, mode=mode, use_reranker=use_reranker)
 
 
 class RAGOrchestrator:
@@ -123,11 +147,29 @@ class RAGOrchestrator:
             ChatMessage(role="user", content=user_prompt),
         ]
 
+    @property
+    def llm_gateway(self) -> LLMGateway:
+        return self._llm_gateway
+
+    @property
+    def retrieval_service(self) -> RetrievalServiceInterface:
+        return self._retrieval_service
+
+    def classify_intent(self, text: str) -> str:
+        return self._intent_router.classify_intent(text)
+
+    async def prepare_context(
+        self,
+        query: RetrievalQueryDTO,
+        permissions: RetrievalPermissions,
+    ) -> ConstructedContext:
+        return await self._retrieve_and_build(query, permissions)
+
     async def _retrieve_and_build(
         self,
         query: RetrievalQueryDTO,
         permissions: RetrievalPermissions,
-    ):
+    ) -> ConstructedContext:
         if isinstance(self._retrieval_service, RetrievalService):
             raw_chunks = await self._retrieval_service.retrieve_with_permissions(query, permissions)
         else:
@@ -148,6 +190,7 @@ class RAGOrchestrator:
         allow_ungrounded_fallback: bool = False,
         custom_system_prompt: str | None = None,
         history: list[ChatMessage] | None = None,
+        temperature: float = 0.2,
     ) -> RAGResponse:
         """Execute conversational or permission-aware RAG; never fabricates sources."""
         if self._intent_router.classify_intent(query.query) == "conversational":
@@ -157,6 +200,7 @@ class RAGOrchestrator:
                 ),
                 provider_name=provider_name,
                 model=model,
+                temperature=temperature,
             )
             return RAGResponse(
                 answer=conversational_reply,
@@ -188,6 +232,7 @@ class RAGOrchestrator:
                 ),
                 provider_name=provider_name,
                 model=model,
+                temperature=temperature,
             )
             return RAGResponse(
                 answer=ungrounded_response,
@@ -202,6 +247,7 @@ class RAGOrchestrator:
             ),
             provider_name=provider_name,
             model=model,
+            temperature=temperature,
         )
         return RAGResponse(
             answer=llm_response,
@@ -219,6 +265,7 @@ class RAGOrchestrator:
         allow_ungrounded_fallback: bool = False,
         custom_system_prompt: str | None = None,
         history: list[ChatMessage] | None = None,
+        temperature: float = 0.2,
     ) -> tuple[list[ChatCitation], bool, AsyncIterator[str]]:
         """Prepare permission-scoped citations and return an async token iterator."""
         if self._intent_router.classify_intent(query.query) == "conversational":
@@ -228,6 +275,7 @@ class RAGOrchestrator:
                 ),
                 provider_name=provider_name,
                 model=model,
+                temperature=temperature,
             )
             return [], False, conversational_stream
 
@@ -247,6 +295,7 @@ class RAGOrchestrator:
                 ),
                 provider_name=provider_name,
                 model=model,
+                temperature=temperature,
             )
             return [], False, fallback_stream
 
@@ -257,5 +306,6 @@ class RAGOrchestrator:
             messages=messages,
             provider_name=provider_name,
             model=model,
+            temperature=temperature,
         )
         return constructed.citations, True, token_stream

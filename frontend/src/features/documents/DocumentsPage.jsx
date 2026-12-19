@@ -6,6 +6,8 @@ import {
   Clock,
   FileText,
   FolderOpen,
+  Layers,
+  Loader2,
   X,
 } from 'lucide-react';
 import { ErrorState } from '@/components/ui/ErrorState';
@@ -14,10 +16,14 @@ import { DocumentsTable } from '@/features/documents/components/DocumentsTable';
 import { DocumentUploadZone } from '@/features/documents/components/DocumentUploadZone';
 import {
   useDeleteDocumentMutation,
+  useDocumentChunksQuery,
   useDocumentsQuery,
+  useReindexDocumentMutation,
+  useUploadBatchMutation,
   useUploadDocumentMutation,
 } from '@/hooks/useDocumentQueries';
 import { useKnowledgeBasesQuery } from '@/hooks/useKnowledgeBaseQueries';
+import { documentsService } from '@/services/documentsService';
 
 export function DocumentsPage() {
   const [selectedUploadKbId, setSelectedUploadKbId] = useState('');
@@ -25,12 +31,16 @@ export function DocumentsPage() {
   const [statusFilter, setStatusFilter] = useState('all');
   const [searchTerm, setSearchTerm] = useState('');
   const [uploadNotice, setUploadNotice] = useState(null);
+  const [inspectingDoc, setInspectingDoc] = useState(null);
 
   const knowledgeBasesQuery = useKnowledgeBasesQuery();
   const documentsQuery = useDocumentsQuery({
     knowledgeBaseId: kbFilter || undefined,
   });
+  const chunksQuery = useDocumentChunksQuery(inspectingDoc?.id);
   const uploadMutation = useUploadDocumentMutation();
+  const uploadBatchMutation = useUploadBatchMutation();
+  const reindexMutation = useReindexDocumentMutation();
   const deleteMutation = useDeleteDocumentMutation();
 
   const knowledgeBases = useMemo(
@@ -38,6 +48,7 @@ export function DocumentsPage() {
     [knowledgeBasesQuery.data]
   );
   const documents = useMemo(() => documentsQuery.data?.data?.items || [], [documentsQuery.data]);
+  const inspectedChunks = chunksQuery.data?.data?.items || [];
 
   useEffect(() => {
     if (!selectedUploadKbId && knowledgeBases.length > 0) {
@@ -67,44 +78,39 @@ export function DocumentsPage() {
         label: 'Total Documents',
         count: total,
         icon: FileText,
-        cardClass:
-          'border-slate-200/85 bg-white/90 dark:border-sky-400/20 dark:bg-gradient-to-br dark:from-[#081533]/92 dark:to-[#0c1f4a]/88',
-        iconWrapClass: 'bg-blue-500 text-white shadow-md shadow-blue-500/30',
+        cardClass: 'cube-surface',
+        iconWrapClass: 'bg-[var(--theme-primary-05)] text-white shadow-sm',
         chevronClass:
-          'bg-slate-100 text-slate-600 dark:bg-sky-500/15 dark:text-sky-300 dark:border dark:border-sky-400/30',
+          'bg-[var(--background-tint-02)] text-[var(--text-04)] border border-[var(--border-01)]',
       },
       {
         key: 'indexed',
         label: 'Indexed',
         count: indexed,
         icon: CheckCircle2,
-        cardClass:
-          'border-emerald-200/80 bg-gradient-to-br from-white via-emerald-50/45 to-emerald-50/85 dark:border-emerald-400/22 dark:bg-gradient-to-br dark:from-[#081834]/92 dark:to-[#0c2747]/88',
-        iconWrapClass: 'bg-emerald-500 text-white shadow-md shadow-emerald-500/30',
+        cardClass: 'cube-surface',
+        iconWrapClass: 'bg-emerald-600 text-white shadow-sm',
         chevronClass:
-          'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300 dark:border dark:border-emerald-400/30',
+          'bg-emerald-500/10 text-emerald-600 dark:text-emerald-300 border border-emerald-500/25',
       },
       {
         key: 'processing',
         label: 'Processing / Pending',
         count: inFlight,
         icon: Clock,
-        cardClass:
-          'border-amber-200/80 bg-gradient-to-br from-white via-amber-50/45 to-amber-50/85 dark:border-amber-400/22 dark:bg-gradient-to-br dark:from-[#121933]/92 dark:to-[#22213b]/88',
-        iconWrapClass: 'bg-amber-400 text-slate-900 shadow-md shadow-amber-400/30',
+        cardClass: 'cube-surface',
+        iconWrapClass: 'bg-amber-500 text-zinc-950 shadow-sm',
         chevronClass:
-          'bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300 dark:border dark:border-amber-400/30',
+          'bg-amber-500/10 text-amber-600 dark:text-amber-300 border border-amber-500/25',
       },
       {
         key: 'failed',
         label: 'Failed',
         count: failed,
         icon: AlertCircle,
-        cardClass:
-          'border-rose-200/80 bg-gradient-to-br from-white via-rose-50/45 to-rose-50/85 dark:border-rose-400/22 dark:bg-gradient-to-br dark:from-[#1d1330]/92 dark:to-[#321536]/88',
-        iconWrapClass: 'bg-rose-500 text-white shadow-md shadow-rose-500/30',
-        chevronClass:
-          'bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300 dark:border dark:border-rose-400/30',
+        cardClass: 'cube-surface',
+        iconWrapClass: 'bg-rose-600 text-white shadow-sm',
+        chevronClass: 'bg-rose-500/10 text-rose-600 dark:text-rose-300 border border-rose-500/25',
       },
     ];
   }, [documents]);
@@ -129,30 +135,76 @@ export function DocumentsPage() {
       return;
     }
 
-    let uploadedCount = 0;
-    const errors = [];
-
-    for (const file of files) {
+    if (files.length === 1) {
       try {
-        await uploadMutation.mutateAsync({
+        const res = await uploadMutation.mutateAsync({
           knowledgeBaseId: selectedUploadKbId,
-          file,
+          file: files[0],
+          deduplicate: true,
         });
-        uploadedCount += 1;
+        const uploaded = res?.data;
+        setUploadNotice({
+          tone: uploaded?.deduplicated ? 'info' : 'success',
+          text: uploaded?.deduplicated
+            ? `Identical file "${files[0].name}" already exists in this Knowledge Base.`
+            : `Queued "${files[0].name}" for background parsing & indexing.`,
+        });
       } catch (error) {
-        errors.push(`${file.name}: ${error.message || 'Upload failed'}`);
+        setUploadNotice({
+          tone: 'error',
+          text: `${files[0].name}: ${error.message || 'Upload failed'}`,
+        });
       }
+      return;
     }
 
-    if (errors.length === 0) {
-      setUploadNotice({
-        tone: 'success',
-        text: `Queued ${uploadedCount} ${uploadedCount === 1 ? 'document' : 'documents'} for background parsing & indexing.`,
+    try {
+      const batchResp = await uploadBatchMutation.mutateAsync({
+        knowledgeBaseId: selectedUploadKbId,
+        files,
+        deduplicate: true,
       });
-    } else {
+      const summary = batchResp?.data;
+      setUploadNotice({
+        tone: summary?.failed ? 'error' : 'success',
+        text: `Batch upload complete: ${summary?.succeeded ?? 0} succeeded, ${summary?.failed ?? 0} failed.`,
+      });
+    } catch (error) {
       setUploadNotice({
         tone: 'error',
-        text: `Uploaded ${uploadedCount} file(s). Errors: ${errors.join('; ')}`,
+        text: error.message || 'Batch upload failed.',
+      });
+    }
+  };
+
+  const handleReindexDocument = async (doc) => {
+    try {
+      await reindexMutation.mutateAsync(doc.id);
+      setUploadNotice({
+        tone: 'info',
+        text: `Re-indexing "${doc.title}". Existing chunks cleared and Celery job queued.`,
+      });
+    } catch (error) {
+      setUploadNotice({
+        tone: 'error',
+        text: error.message || `Failed to re-index "${doc.title}".`,
+      });
+    }
+  };
+
+  const handleDownloadDocument = async (doc) => {
+    try {
+      const blob = await documentsService.downloadDocumentBlob(doc.id);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = doc.title || 'document';
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (error) {
+      setUploadNotice({
+        tone: 'error',
+        text: error.message || `Failed to download "${doc.title}".`,
       });
     }
   };
@@ -160,6 +212,9 @@ export function DocumentsPage() {
   const handleDeleteDocument = async (doc) => {
     try {
       await deleteMutation.mutateAsync(doc.id);
+      if (inspectingDoc?.id === doc.id) {
+        setInspectingDoc(null);
+      }
       setUploadNotice({
         tone: 'info',
         text: `Deleted "${doc.title}" from storage and vector index.`,
@@ -174,18 +229,18 @@ export function DocumentsPage() {
 
   return (
     <div className="space-y-6 pb-8">
-      {/* Header Banner */}
-      <section className="theme-transition relative overflow-hidden rounded-2xl border border-blue-200/80 bg-gradient-to-r from-[#eef5ff] via-[#e4eeff] to-[#dbe9ff] px-5 py-4 shadow-xs sm:px-6 sm:py-5 dark:border-sky-400/20 dark:bg-gradient-to-r dark:from-[#081533] dark:via-[#0b1d45] dark:to-[#112a63]">
-        <div className="relative z-10 flex items-center gap-3.5 sm:gap-4">
-          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-blue-500 to-indigo-600 text-white shadow-md shadow-blue-500/30">
-            <FolderOpen className="h-6 w-6" />
+      {/* CUBE Editorial Section Header */}
+      <section className="theme-transition onyx-surface bg-dot-grid relative overflow-hidden px-5 py-5 sm:px-6">
+        <div className="relative z-10 flex items-center gap-4">
+          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[var(--theme-primary-05)] text-white shadow-sm">
+            <FolderOpen className="h-5 w-5" />
           </div>
           <div>
-            <h2 className="text-lg font-bold tracking-tight text-slate-900 sm:text-xl dark:text-white">
-              Document Upload &amp; Management
-            </h2>
-            <p className="mt-0.5 text-xs text-slate-600 sm:text-sm dark:text-slate-300">
-              Upload enterprise files to MinIO and monitor Celery + pgvector indexing live.
+            <h1 className="text-lg font-bold tracking-tight text-[var(--text-05)] sm:text-xl">
+              Document Upload &amp; Ingestion Hub
+            </h1>
+            <p className="mt-0.5 text-xs text-[var(--text-03)] sm:text-sm">
+              Upload enterprise files to MinIO object storage and monitor live pgvector indexing.
             </p>
           </div>
         </div>
@@ -195,7 +250,7 @@ export function DocumentsPage() {
         knowledgeBases={knowledgeBases}
         selectedKbId={selectedUploadKbId}
         onSelectKb={setSelectedUploadKbId}
-        isUploading={uploadMutation.isPending}
+        isUploading={uploadMutation.isPending || uploadBatchMutation.isPending}
         onFilesSelected={handleFilesSelected}
       />
 
@@ -204,10 +259,10 @@ export function DocumentsPage() {
           role="status"
           className={`theme-transition flex items-center justify-between gap-3 rounded-xl border px-4 py-2.5 text-xs ${
             uploadNotice.tone === 'error'
-              ? 'border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-500/35 dark:bg-[#381227]/85 dark:text-rose-200'
+              ? 'border-rose-500/30 bg-rose-500/10 text-rose-600 dark:text-rose-300'
               : uploadNotice.tone === 'success'
-                ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-500/35 dark:bg-emerald-950/60 dark:text-emerald-200'
-                : 'border-blue-200 bg-blue-50 text-blue-800 dark:border-sky-400/30 dark:bg-[#0d1f47] dark:text-sky-200'
+                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                : 'border-[var(--border-01)] bg-[var(--theme-primary-00)] text-[var(--theme-primary-05)]'
           }`}
         >
           <span>{uploadNotice.text}</span>
@@ -236,25 +291,21 @@ export function DocumentsPage() {
                   prev === card.key && card.key !== 'all' ? 'all' : card.key
                 )
               }
-              className={`theme-transition group flex items-center justify-between rounded-2xl border p-4 text-left shadow-xs backdrop-blur-xl transition-all hover:-translate-y-0.5 hover:shadow-md ${
+              className={`theme-transition group flex items-center justify-between p-4 text-left transition-all hover:-translate-y-0.5 ${
                 card.cardClass
-              } ${
-                isSelected && card.key !== 'all'
-                  ? 'ring-2 ring-blue-500/35 dark:ring-sky-400/45'
-                  : ''
-              }`}
+              } ${isSelected && card.key !== 'all' ? 'ring-2 ring-[var(--theme-primary-05)]' : ''}`}
             >
               <div className="flex items-center gap-3.5">
                 <div
-                  className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full ${card.iconWrapClass}`}
+                  className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${card.iconWrapClass}`}
                 >
                   <Icon className="h-5 w-5" />
                 </div>
                 <div>
-                  <p className="text-2xl font-bold leading-none text-slate-900 dark:text-white">
+                  <p className="text-2xl font-bold leading-none text-zinc-900 dark:text-white">
                     {card.count}
                   </p>
-                  <p className="mt-1.5 text-xs font-medium text-slate-600 dark:text-slate-300">
+                  <p className="mt-1.5 text-xs font-medium text-zinc-600 dark:text-zinc-300">
                     {card.label}
                   </p>
                 </div>
@@ -296,12 +347,71 @@ export function DocumentsPage() {
           onInspectDocument={(doc, ext) =>
             setUploadNotice({
               tone: 'info',
-              text: `"${doc.title}" • Type: ${ext} • Status: ${doc.status} • Key: ${doc.storage_key}`,
+              text: `"${doc.title}" • Type: ${ext} • Status: ${doc.status} • SHA256: ${doc.content_sha256 || 'n/a'}`,
             })
           }
+          onInspectChunks={(doc) => setInspectingDoc(doc)}
+          onReindexDocument={handleReindexDocument}
+          onDownloadDocument={handleDownloadDocument}
           onDeleteDocument={handleDeleteDocument}
+          reindexingDocumentId={reindexMutation.isPending ? reindexMutation.variables : null}
           deletingDocumentId={deleteMutation.isPending ? deleteMutation.variables : null}
         />
+      )}
+
+      {inspectingDoc && (
+        <section className="theme-transition onyx-surface p-5">
+          <div className="mb-3 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <Layers className="h-4.5 w-4.5 text-teal-600 dark:text-teal-400" />
+              <div>
+                <h4 className="text-sm font-bold text-zinc-900 dark:text-white">
+                  Extracted Chunks: {inspectingDoc.title}
+                </h4>
+                <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                  Showing up to 50 indexed vector chunks stored for this document.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setInspectingDoc(null)}
+              aria-label="Close chunk inspector"
+              className="rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-800 dark:hover:bg-white/10"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          {chunksQuery.isLoading ? (
+            <div className="flex items-center gap-2 py-6 text-xs text-zinc-500">
+              <Loader2 className="h-4 w-4 animate-spin text-teal-600" />
+              <span>Loading document chunks...</span>
+            </div>
+          ) : inspectedChunks.length === 0 ? (
+            <p className="rounded-xl border border-dashed border-zinc-200 py-6 text-center text-xs text-zinc-500 dark:border-white/10 dark:text-zinc-400">
+              No indexed chunks found yet for this document.
+            </p>
+          ) : (
+            <div className="max-h-80 space-y-2.5 overflow-y-auto pr-1">
+              {inspectedChunks.map((chunk) => (
+                <div key={chunk.id} className="onyx-subsurface p-3 text-xs">
+                  <div className="mb-1 flex items-center justify-between text-[11px] font-semibold text-zinc-600 dark:text-teal-300">
+                    <span>Chunk #{chunk.chunk_index}</span>
+                    {chunk.embedding_model && (
+                      <span className="font-mono text-[10px] text-zinc-500 dark:text-zinc-400">
+                        {chunk.embedding_model}
+                      </span>
+                    )}
+                  </div>
+                  <p className="whitespace-pre-wrap leading-relaxed text-zinc-700 dark:text-zinc-300">
+                    {chunk.content}
+                  </p>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
       )}
     </div>
   );

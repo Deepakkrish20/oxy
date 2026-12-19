@@ -4,9 +4,14 @@ export const searchService = {
   async semanticSearch({
     query,
     knowledgeBaseIds = [],
-    topK = 5,
+    topK = 15,
     minScore = null,
     metadataFilters = {},
+    sourceTypes = [],
+    timeRange = 'all',
+    expandQuery = false,
+    mode = 'hybrid',
+    useReranker = true,
   }) {
     return apiClient.post('/search', {
       query,
@@ -14,6 +19,11 @@ export const searchService = {
       top_k: topK,
       min_score: minScore,
       metadata_filters: metadataFilters,
+      source_types: sourceTypes,
+      time_range: timeRange,
+      expand_query: expandQuery,
+      mode,
+      use_reranker: useReranker,
     });
   },
 };

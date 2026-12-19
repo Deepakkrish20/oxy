@@ -75,11 +75,16 @@ class WebURLConnector(ExternalConnectorInterface):
         self._timeout_seconds = timeout_seconds
         self._transport = transport
 
-    async def fetch_resources(self, config: dict[str, Any]) -> list[SyncedResource]:
+    def validate_config(self, config: dict[str, Any]) -> None:
         urls = config.get("urls") or ([] if "url" not in config else [config["url"]])
         if not isinstance(urls, list) or not urls:
             raise BadRequestException("WebURLConnector requires 'url' or non-empty 'urls' list.")
+        for u in urls:
+            _validate_public_http_url(str(u))
 
+    async def fetch_resources(self, config: dict[str, Any]) -> list[SyncedResource]:
+        self.validate_config(config)
+        urls = config.get("urls") or ([] if "url" not in config else [config["url"]])
         validated_urls = [_validate_public_http_url(str(u)) for u in urls]
         resources: list[SyncedResource] = []
 
@@ -115,6 +120,7 @@ class WebURLConnector(ExternalConnectorInterface):
                         content_bytes=extracted.encode("utf-8"),
                         content_type="text/plain",
                         source_url=url,
+                        external_id=f"web_url:{url}",
                         metadata={"connector": self.connector_type, "source_url": url},
                     )
                 )

@@ -9,12 +9,18 @@ import { LoadingState } from '@/components/ui/LoadingState';
 import { ConnectorSyncPanel } from '@/features/knowledge-base/components/ConnectorSyncPanel';
 import { KnowledgeBaseForm } from '@/features/knowledge-base/components/KnowledgeBaseForm';
 import { KnowledgeBaseGrid } from '@/features/knowledge-base/components/KnowledgeBaseGrid';
+import { ScheduledConnectorsPanel } from '@/features/knowledge-base/components/ScheduledConnectorsPanel';
 import {
+  useConnectorConfigsQuery,
   useConnectorTypesQuery,
+  useCreateConnectorConfigMutation,
   useCreateKnowledgeBaseMutation,
+  useDeleteConnectorConfigMutation,
   useDeleteKnowledgeBaseMutation,
   useKnowledgeBasesQuery,
+  useSyncConnectorConfigMutation,
   useSyncConnectorMutation,
+  useUpdateConnectorConfigMutation,
   useUpdateKnowledgeBaseMutation,
 } from '@/hooks/useKnowledgeBaseQueries';
 
@@ -25,10 +31,15 @@ export function KnowledgeBasePage() {
 
   const knowledgeBasesQuery = useKnowledgeBasesQuery();
   const connectorTypesQuery = useConnectorTypesQuery();
+  const connectorConfigsQuery = useConnectorConfigsQuery();
   const createMutation = useCreateKnowledgeBaseMutation();
   const updateMutation = useUpdateKnowledgeBaseMutation();
   const deleteMutation = useDeleteKnowledgeBaseMutation();
   const syncMutation = useSyncConnectorMutation();
+  const createConfigMutation = useCreateConnectorConfigMutation();
+  const updateConfigMutation = useUpdateConnectorConfigMutation();
+  const deleteConfigMutation = useDeleteConnectorConfigMutation();
+  const syncConfigMutation = useSyncConnectorConfigMutation();
 
   const knowledgeBases = useMemo(
     () => knowledgeBasesQuery.data?.data?.items || [],
@@ -38,6 +49,17 @@ export function KnowledgeBasePage() {
     () => connectorTypesQuery.data?.data || [],
     [connectorTypesQuery.data]
   );
+  const connectorConfigs = useMemo(
+    () => connectorConfigsQuery.data?.data?.items || [],
+    [connectorConfigsQuery.data]
+  );
+  const knowledgeBaseMap = useMemo(() => {
+    const map = {};
+    for (const kb of knowledgeBases) {
+      map[kb.id] = kb.name;
+    }
+    return map;
+  }, [knowledgeBases]);
 
   const totalDocuments = useMemo(
     () => knowledgeBases.reduce((sum, kb) => sum + (kb.document_count || 0), 0),
@@ -100,9 +122,10 @@ export function KnowledgeBasePage() {
     try {
       const response = await syncMutation.mutateAsync(payload);
       const count = response?.data?.synced_count ?? 0;
+      const skipped = response?.data?.skipped_count ?? 0;
       setApiNotice({
         tone: 'success',
-        text: `Synced ${count} ${count === 1 ? 'document' : 'documents'} via ${payload.connector_type}.`,
+        text: `Synced ${count} ${count === 1 ? 'document' : 'documents'} (${skipped} unchanged skipped) via ${payload.connector_type}.`,
       });
     } catch (error) {
       setApiNotice({
@@ -112,12 +135,76 @@ export function KnowledgeBasePage() {
     }
   };
 
+  const handleSaveConnectorConfig = async (payload) => {
+    try {
+      await createConfigMutation.mutateAsync(payload);
+      setApiNotice({
+        tone: 'success',
+        text: `Saved connector "${payload.name}" (${payload.sync_interval_minutes ? `every ${payload.sync_interval_minutes}m` : 'manual'}).`,
+      });
+    } catch (error) {
+      setApiNotice({
+        tone: 'error',
+        text: error.message || 'Failed to save connector schedule.',
+      });
+    }
+  };
+
+  const handleSyncSavedConfig = async (configId) => {
+    try {
+      const response = await syncConfigMutation.mutateAsync(configId);
+      const run = response?.data;
+      setApiNotice({
+        tone: 'success',
+        text: `Sync complete: ${run?.items_synced ?? 0} synced, ${run?.items_skipped ?? 0} unchanged skipped.`,
+      });
+    } catch (error) {
+      setApiNotice({
+        tone: 'error',
+        text: error.message || 'Scheduled connector sync failed.',
+      });
+    }
+  };
+
+  const handleToggleConnectorEnabled = async (cfg) => {
+    try {
+      await updateConfigMutation.mutateAsync({
+        id: cfg.id,
+        payload: { is_enabled: !cfg.is_enabled },
+      });
+      setApiNotice({
+        tone: 'info',
+        text: `${cfg.is_enabled ? 'Paused' : 'Enabled'} schedule for "${cfg.name}".`,
+      });
+    } catch (error) {
+      setApiNotice({
+        tone: 'error',
+        text: error.message || 'Failed to update connector state.',
+      });
+    }
+  };
+
+  const handleDeleteConnectorConfig = async (cfg) => {
+    try {
+      await deleteConfigMutation.mutateAsync(cfg.id);
+      setApiNotice({
+        tone: 'info',
+        text: `Deleted connector "${cfg.name}".`,
+      });
+    } catch (error) {
+      setApiNotice({
+        tone: 'error',
+        text: error.message || 'Failed to delete connector configuration.',
+      });
+    }
+  };
+
   const statCards = [
     {
       label: 'Knowledge Bases',
       value: String(knowledgeBases.length),
       icon: Database,
-      tint: 'from-blue-500 to-indigo-600',
+      tint: 'from-teal-500 to-emerald-600',
     },
     {
       label: 'Indexed Documents',
@@ -129,32 +216,32 @@ export function KnowledgeBasePage() {
       label: 'Available Connectors',
       value: String(connectorTypes.length),
       icon: Plug,
-      tint: 'from-sky-500 to-blue-600',
+      tint: 'from-cyan-500 to-teal-600',
     },
   ];
 
   return (
     <div className="space-y-6 pb-8">
       {/* Top Hero Card */}
-      <section className="theme-transition relative overflow-hidden rounded-3xl border border-blue-200/80 bg-gradient-to-r from-[#eef5ff] via-[#e4eeff] to-[#d9e8ff] p-6 shadow-xs sm:p-8 dark:border-sky-400/20 dark:bg-gradient-to-r dark:from-[#081533] dark:via-[#0b1d45] dark:to-[#112a63]">
+      <section className="theme-transition onyx-surface bg-dot-grid relative overflow-hidden p-6 sm:p-8">
         <div className="grid items-center gap-6 lg:grid-cols-12">
           <div className="lg:col-span-7">
-            <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-blue-200 bg-white/80 px-3 py-1 text-xs font-semibold text-blue-700 dark:border-sky-400/30 dark:bg-sky-500/15 dark:text-sky-300">
+            <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-[var(--border-01)] bg-[var(--theme-primary-00)] px-3 py-1 text-xs font-semibold text-[var(--theme-primary-05)]">
               <BookOpen className="h-3.5 w-3.5" />
               Knowledge Collections
             </div>
-            <h2 className="text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl dark:text-white">
+            <h1 className="text-2xl font-bold tracking-tight text-[var(--text-05)] sm:text-3xl">
               Organize &amp; Ground Enterprise Knowledge
-            </h2>
-            <p className="mt-2 max-w-xl text-sm text-slate-600 dark:text-slate-300">
+            </h1>
+            <p className="mt-2 max-w-xl text-sm text-[var(--text-03)]">
               Manage tenant-isolated vector collections, attach documents, and sync external web
-              sources for Retrieval-Augmented Generation.
+              &amp; workspace sources for Retrieval-Augmented Generation.
             </p>
             <div className="mt-5 flex flex-wrap gap-3">
               <button
                 type="button"
                 onClick={handleOpenCreate}
-                className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-blue-500 to-blue-600 px-4 py-2.5 text-xs font-semibold text-white shadow-md shadow-blue-500/30 hover:from-blue-600 hover:to-indigo-600 sm:text-sm"
+                className="onyx-btn-primary px-4 py-2.5 sm:text-sm"
               >
                 <Plus className="h-4 w-4" />
                 <span>Create Knowledge Base</span>
@@ -163,7 +250,7 @@ export function KnowledgeBasePage() {
           </div>
 
           <div className="flex justify-center lg:col-span-5 lg:justify-end">
-            <div className="relative h-40 w-full max-w-xs overflow-hidden rounded-2xl border border-blue-200/70 shadow-md dark:border-sky-400/25">
+            <div className="relative h-40 w-full max-w-xs overflow-hidden rounded-2xl border border-zinc-200/80 shadow-sm dark:border-white/10">
               <img
                 src={kbHeroLight}
                 alt="Knowledge Base Overview"
@@ -195,10 +282,10 @@ export function KnowledgeBasePage() {
             role="status"
             className={`theme-transition mt-4 flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-xs ${
               apiNotice.tone === 'error'
-                ? 'border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-500/35 dark:bg-[#381227]/85 dark:text-rose-200'
+                ? 'border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-500/35 dark:bg-[#2a1218] dark:text-rose-200'
                 : apiNotice.tone === 'success'
-                  ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-500/35 dark:bg-emerald-950/60 dark:text-emerald-200'
-                  : 'border-blue-200 bg-blue-50 text-blue-800 dark:border-sky-400/30 dark:bg-[#0d1f47] dark:text-sky-200'
+                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                  : 'border-[var(--border-01)] bg-[var(--theme-primary-00)] text-[var(--theme-primary-05)]'
             }`}
           >
             <div className="flex items-center gap-2">
@@ -224,7 +311,7 @@ export function KnowledgeBasePage() {
           return (
             <div
               key={card.label}
-              className="theme-transition flex items-center gap-4 rounded-2xl border border-slate-200/85 bg-white/90 p-4 shadow-xs backdrop-blur-xl dark:border-sky-400/18 dark:bg-[#081533]/88"
+              className="theme-transition onyx-surface flex items-center gap-4 p-4"
             >
               <div
                 className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br ${card.tint} text-white shadow-sm`}
@@ -232,10 +319,10 @@ export function KnowledgeBasePage() {
                 <Icon className="h-5 w-5" />
               </div>
               <div>
-                <p className="text-2xl font-bold leading-none text-slate-900 dark:text-white">
+                <p className="text-2xl font-bold leading-none text-zinc-900 dark:text-white">
                   {card.value}
                 </p>
-                <p className="mt-1 text-xs font-medium text-slate-600 dark:text-slate-300">
+                <p className="mt-1 text-xs font-medium text-zinc-600 dark:text-zinc-400">
                   {card.label}
                 </p>
               </div>
@@ -263,17 +350,32 @@ export function KnowledgeBasePage() {
         />
       )}
 
-      {/* Connector Sync Panel */}
+      {/* Connector Sync & Saved Schedules */}
       <ConnectorSyncPanel
         connectorTypes={connectorTypes}
         knowledgeBases={knowledgeBases}
         isSyncing={syncMutation.isPending}
+        isSavingSchedule={createConfigMutation.isPending}
         onSync={handleSyncConnector}
+        onSaveConfig={handleSaveConnectorConfig}
+      />
+
+      <ScheduledConnectorsPanel
+        configs={connectorConfigs}
+        knowledgeBaseMap={knowledgeBaseMap}
+        syncingConfigId={syncConfigMutation.isPending ? syncConfigMutation.variables : null}
+        togglingConfigId={
+          updateConfigMutation.isPending ? updateConfigMutation.variables?.id : null
+        }
+        deletingConfigId={deleteConfigMutation.isPending ? deleteConfigMutation.variables : null}
+        onSyncNow={handleSyncSavedConfig}
+        onToggleEnabled={handleToggleConnectorEnabled}
+        onDelete={handleDeleteConnectorConfig}
       />
 
       {/* Footer Quick Visual Info Card */}
-      <section className="theme-transition flex flex-col items-center gap-5 rounded-2xl border border-slate-200/85 bg-white/85 p-5 sm:flex-row dark:border-sky-400/18 dark:bg-[#081533]/80">
-        <div className="h-20 w-28 shrink-0 overflow-hidden rounded-xl border border-slate-200/70 dark:border-sky-400/20">
+      <section className="theme-transition onyx-surface flex flex-col items-center gap-5 p-5 sm:flex-row">
+        <div className="h-20 w-28 shrink-0 overflow-hidden rounded-xl border border-zinc-200/80 dark:border-white/10">
           <img
             src={kbBookLight}
             alt="Knowledge Base Guide"
@@ -286,10 +388,10 @@ export function KnowledgeBasePage() {
           />
         </div>
         <div className="text-center sm:text-left">
-          <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+          <h4 className="text-sm font-bold text-zinc-900 dark:text-white">
             Connected to PostgreSQL + pgvector &amp; MinIO
           </h4>
-          <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+          <p className="mt-1 text-xs leading-relaxed text-zinc-600 dark:text-zinc-400">
             Every Knowledge Base scopes vector similarity retrieval and document permissions to your
             organization tenant.
           </p>

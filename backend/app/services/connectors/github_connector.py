@@ -29,15 +29,19 @@ class GitHubConnector(ExternalConnectorInterface):
         self._timeout_seconds = timeout_seconds
         self._transport = transport
 
+    def validate_config(self, config: dict[str, Any]) -> None:
+        owner = str(config.get("owner", "")).strip()
+        repo = str(config.get("repo", "")).strip()
+        if not owner or not repo:
+            raise BadRequestException("GitHubConnector requires 'owner' and 'repo'.")
+
     async def fetch_resources(self, config: dict[str, Any]) -> list[SyncedResource]:
+        self.validate_config(config)
         owner = str(config.get("owner", "")).strip()
         repo = str(config.get("repo", "")).strip()
         path = str(config.get("path", "")).strip("/")
         ref = str(config.get("ref", "main")).strip()
         token = str(config.get("token", "")).strip()
-
-        if not owner or not repo:
-            raise BadRequestException("GitHubConnector requires 'owner' and 'repo'.")
 
         headers = {"Accept": "application/vnd.github+json", "User-Agent": "EnterpriseAI-Sync"}
         if token:
@@ -80,6 +84,7 @@ class GitHubConnector(ExternalConnectorInterface):
                             content_bytes=raw_bytes,
                             content_type="text/plain",
                             source_url=str(entry.get("html_url") or url),
+                            external_id=f"github:{owner}/{repo}/{ref}/{entry.get('path', name)}",
                             metadata={
                                 "connector": self.connector_type,
                                 "repo": f"{owner}/{repo}",
