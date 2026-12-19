@@ -18,8 +18,12 @@ logger = logging.getLogger(__name__)
 OPENAPI_TAGS = [
     {"name": "Health", "description": "Service and infrastructure readiness probes."},
     {"name": "Chat", "description": "AI chat completions and conversation history contracts."},
-    {"name": "Documents", "description": "Enterprise document upload and lifecycle contracts."},
-    {"name": "Knowledge Bases", "description": "Tenant-scoped knowledge collection contracts."},
+    {"name": "Documents", "description": "Enterprise document upload and lifecycle endpoints."},
+    {
+        "name": "Knowledge Bases",
+        "description": "Tenant-scoped knowledge collection CRUD endpoints.",
+    },
+    {"name": "Connectors", "description": "External data-source sync connectors."},
 ]
 
 

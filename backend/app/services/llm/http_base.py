@@ -34,6 +34,20 @@ class HttpLLMProviderBase(LLMProviderInterface):
         async with httpx.AsyncClient(timeout=timeout, transport=self._transport) as client:
             yield client
 
+    async def _get_json(
+        self,
+        path: str,
+        headers: dict[str, str] | None = None,
+        timeout_override: float = 5.0,
+    ) -> dict[str, Any]:
+        try:
+            async with self._client(timeout_override=timeout_override) as client:
+                response = await client.get(f"{self._base_url}{path}", headers=headers)
+                response.raise_for_status()
+                return response.json()
+        except httpx.HTTPError as exc:
+            raise map_httpx_error(self.provider_name, exc, timeout_override) from exc
+
     async def _post_json(
         self,
         path: str,

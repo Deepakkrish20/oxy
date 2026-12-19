@@ -112,6 +112,40 @@ class GeminiLLMProvider(HttpLLMProviderBase):
             if text:
                 yield text
 
+    async def list_models(self) -> list[str]:
+        defaults = [
+            m
+            for m in dict.fromkeys(
+                [self.default_model, "gemini-2.0-flash", "gemini-1.5-flash", "gemini-1.5-pro"]
+            )
+            if m
+        ]
+        if not self._api_key:
+            return defaults
+        try:
+            data = await self._get_json(
+                "/models",
+                headers={"x-goog-api-key": self._api_key},
+                timeout_override=5.0,
+            )
+            raw_discovered = [
+                m.get("name", "").removeprefix("models/")
+                for m in data.get("models", [])
+                if "generateContent" in (m.get("supportedGenerationMethods") or [])
+            ]
+            chat_only = [
+                m
+                for m in raw_discovered
+                if m and not any(tag in m.lower() for tag in ("tts", "image", "banana"))
+            ]
+            discovered = chat_only or [m for m in raw_discovered if m]
+            if not discovered:
+                return defaults
+            merged = list(dict.fromkeys([self.default_model, *discovered]))
+            return [m for m in merged if m][:25]
+        except Exception:
+            return defaults
+
     async def check_health(self) -> dict[str, Any]:
         return {
             "status": "configured" if bool(self._api_key) else "unconfigured",

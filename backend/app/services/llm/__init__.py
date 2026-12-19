@@ -2,6 +2,7 @@
 
 from app.services.llm.anthropic_provider import AnthropicCompatibleLLMProvider
 from app.services.llm.base import ChatMessage, LLMProviderInterface, LLMResponse
+from app.services.llm.config_service import LLMProviderConfigService
 from app.services.llm.errors import (
     LLMAuthenticationError,
     LLMNotConfiguredError,
@@ -9,6 +10,7 @@ from app.services.llm.errors import (
     LLMRateLimitError,
     LLMTimeoutError,
 )
+from app.services.llm.factory import build_llm_provider_adapter
 from app.services.llm.gateway import LLMGateway
 from app.services.llm.gemini_provider import GeminiLLMProvider
 from app.services.llm.ollama_provider import OllamaLLMProvider
@@ -22,6 +24,7 @@ __all__ = [
     "LLMAuthenticationError",
     "LLMGateway",
     "LLMNotConfiguredError",
+    "LLMProviderConfigService",
     "LLMProviderError",
     "LLMProviderInterface",
     "LLMProviderRegistry",
@@ -30,4 +33,5 @@ __all__ = [
     "LLMTimeoutError",
     "OllamaLLMProvider",
     "OpenAICompatibleLLMProvider",
+    "build_llm_provider_adapter",
 ]

@@ -19,7 +19,7 @@ class LocalHashEmbeddingProvider(EmbeddingProviderInterface):
 
     provider_name = "local_hash"
 
-    def __init__(self, model_name: str = "local-hash-v1", dimensions: int = 1536) -> None:
+    def __init__(self, model_name: str = "local-hash-v1", dimensions: int = 768) -> None:
         if dimensions < 1:
             raise ValueError("Embedding dimensions must be >= 1.")
         self.model_name = model_name

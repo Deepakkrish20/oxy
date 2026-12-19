@@ -22,6 +22,7 @@ class OpenAICompatibleLLMProvider(HttpLLMProviderBase):
         default_model: str = "gpt-4o-mini",
         timeout_seconds: float = 60.0,
         transport: httpx.AsyncBaseTransport | None = None,
+        provider_name_override: str | None = None,
     ) -> None:
         super().__init__(
             base_url=base_url,
@@ -30,6 +31,8 @@ class OpenAICompatibleLLMProvider(HttpLLMProviderBase):
             transport=transport,
         )
         self._api_key = api_key
+        if provider_name_override:
+            self.provider_name = provider_name_override
 
     def _headers(self) -> dict[str, str]:
         headers = {"Content-Type": "application/json"}
@@ -96,6 +99,18 @@ class OpenAICompatibleLLMProvider(HttpLLMProviderBase):
             delta = (chunk.get("choices") or [{}])[0].get("delta", {}).get("content", "")
             if delta:
                 yield delta
+
+    async def list_models(self) -> list[str]:
+        if not (self._api_key or self._base_url):
+            return [self.default_model] if self.default_model else []
+        try:
+            data = await self._get_json("/models", headers=self._headers(), timeout_override=5.0)
+            discovered = [item.get("id") for item in data.get("data", []) if item.get("id")]
+            if self.default_model and self.default_model not in discovered:
+                return [self.default_model, *discovered[:25]]
+            return discovered[:25] or ([self.default_model] if self.default_model else [])
+        except Exception:
+            return [self.default_model] if self.default_model else []
 
     async def check_health(self) -> dict[str, Any]:
         return {

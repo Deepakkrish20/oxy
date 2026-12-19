@@ -59,3 +59,4 @@ class HealthStatusData(BaseModel):
     version: str
     environment: str
     dependencies: dict[str, DependencyHealth]
+    llm_providers: dict[str, Any] = Field(default_factory=dict)
