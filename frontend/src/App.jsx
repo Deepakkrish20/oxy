@@ -15,6 +15,7 @@ import { GroupsManagementPage } from '@/features/admin/GroupsManagementPage';
 import { AIProvidersPage } from '@/features/admin/llm/AIProvidersPage';
 import { ChatPreferencesAdminPage } from '@/features/admin/llm/ChatPreferencesAdminPage';
 import { DefaultModelsPage } from '@/features/admin/llm/DefaultModelsPage';
+import { ImageGenerationAdminPage } from '@/features/admin/llm/ImageGenerationAdminPage';
 import { WebSearchAdminPage } from '@/features/admin/llm/WebSearchAdminPage';
 import { SandboxStatusPage } from '@/features/admin/sandbox/SandboxStatusPage';
 import { AuditLogsPage } from '@/features/admin/security/AuditLogsPage';
@@ -122,6 +123,10 @@ export function App() {
                 <Route path={ROUTES.ADMIN_AI_PROVIDERS} element={<AIProvidersPage />} />
                 <Route path={ROUTES.ADMIN_DEFAULT_MODELS} element={<DefaultModelsPage />} />
                 <Route path={ROUTES.ADMIN_WEB_SEARCH} element={<WebSearchAdminPage />} />
+                <Route
+                  path={ROUTES.ADMIN_IMAGE_GENERATION}
+                  element={<ImageGenerationAdminPage />}
+                />
                 <Route path={ROUTES.ADMIN_CHAT_PREFERENCES} element={<ChatPreferencesAdminPage />} />
                 <Route path={ROUTES.ADMIN_AGENTS} element={<AdminAgentsPage />} />
                 <Route path={ROUTES.ADMIN_SKILLS} element={<SkillsPage isAdminView />} />

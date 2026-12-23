@@ -8,6 +8,7 @@ from app.schemas.rag import RetrievalQueryDTO, RetrievedChunkDTO
 from app.services.embeddings.service import EmbeddingService
 from app.services.llm.base import ChatMessage, LLMResponse
 from app.services.llm.gateway import LLMGateway
+from app.services.rag.catalog import WorkspaceInventoryResult
 from app.services.rag.context import ConstructedContext, ContextBuilder
 from app.services.rag.hybrid_search import HybridSearchService, SearchMode
 from app.services.rag.intent import ConversationIntentRouter
@@ -113,6 +114,28 @@ class RAGOrchestrator:
             ChatMessage(role="system", content=system_prompt),
             *(history or []),
             ChatMessage(role="user", content=query_text),
+        ]
+
+    @staticmethod
+    def _build_inventory_messages(
+        query_text: str,
+        inventory_context: str,
+        custom_system_prompt: str | None = None,
+        history: list[ChatMessage] | None = None,
+    ) -> list[ChatMessage]:
+        persona = custom_system_prompt.strip() if custom_system_prompt else ""
+        inventory_rule = (
+            "You are an enterprise knowledge assistant. Use ONLY the Workspace Document Catalog "
+            "below to list every permitted knowledge base, indexed document title, status, chunk "
+            "count, and preview summary clearly for the user. Never claim you lack document "
+            "information when items are listed in the catalog."
+        )
+        system_prompt = f"{persona}\n\n{inventory_rule}" if persona else inventory_rule
+        user_prompt = f"[Workspace Document Catalog]\n{inventory_context}\n\nQuestion: {query_text}"
+        return [
+            ChatMessage(role="system", content=system_prompt),
+            *(history or []),
+            ChatMessage(role="user", content=user_prompt),
         ]
 
     @staticmethod
@@ -309,3 +332,95 @@ class RAGOrchestrator:
             temperature=temperature,
         )
         return constructed.citations, True, token_stream
+
+    async def answer_inventory_query(
+        self,
+        *,
+        query_text: str,
+        inventory: WorkspaceInventoryResult,
+        provider_name: str | None = None,
+        model: str | None = None,
+        custom_system_prompt: str | None = None,
+        history: list[ChatMessage] | None = None,
+        temperature: float = 0.2,
+    ) -> RAGResponse:
+        """Answer catalog/inventory queries cleanly using verified workspace metadata."""
+        if inventory.document_count == 0:
+            return RAGResponse(
+                answer=LLMResponse(
+                    content=inventory.fallback_summary,
+                    model="catalog",
+                    provider="system",
+                    usage={},
+                ),
+                sources=[],
+                citations=[],
+                grounded=False,
+            )
+
+        try:
+            llm_response = await self._llm_gateway.complete(
+                messages=self._build_inventory_messages(
+                    query_text,
+                    inventory.context_text,
+                    custom_system_prompt=custom_system_prompt,
+                    history=history,
+                ),
+                provider_name=provider_name,
+                model=model,
+                temperature=temperature,
+            )
+        except Exception:
+            llm_response = LLMResponse(
+                content=inventory.fallback_summary,
+                model="catalog",
+                provider="system",
+                usage={},
+            )
+
+        return RAGResponse(
+            answer=llm_response,
+            sources=[],
+            citations=inventory.citations,
+            grounded=True,
+        )
+
+    async def stream_inventory_answer(
+        self,
+        *,
+        query_text: str,
+        inventory: WorkspaceInventoryResult,
+        provider_name: str | None = None,
+        model: str | None = None,
+        custom_system_prompt: str | None = None,
+        history: list[ChatMessage] | None = None,
+        temperature: float = 0.2,
+    ) -> tuple[list[ChatCitation], bool, AsyncIterator[str]]:
+        """Stream a verified catalog/inventory answer cleanly with grounded citations."""
+        if inventory.document_count == 0:
+
+            async def _empty_inventory() -> AsyncIterator[str]:
+                yield inventory.fallback_summary
+
+            return [], False, _empty_inventory()
+
+        messages = self._build_inventory_messages(
+            query_text,
+            inventory.context_text,
+            custom_system_prompt=custom_system_prompt,
+            history=history,
+        )
+
+        async def _stream_with_fallback() -> AsyncIterator[str]:
+            try:
+                async for token in self._llm_gateway.stream(
+                    messages=messages,
+                    provider_name=provider_name,
+                    model=model,
+                    temperature=temperature,
+                ):
+                    yield token
+            except Exception:
+                yield inventory.fallback_summary
+
+        return inventory.citations, True, _stream_with_fallback()

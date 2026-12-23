@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import {
-  Bot,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -12,11 +11,9 @@ import {
   Minimize2,
   Pencil,
   RefreshCw,
-  ShieldCheck,
   Sparkles,
   ThumbsDown,
   ThumbsUp,
-  User,
   Wrench,
 } from 'lucide-react';
 import { MarkdownRenderer } from '@/features/chat/components/MarkdownRenderer';
@@ -173,23 +170,19 @@ export function ChatMessageBubble({
 
   return (
     <div
-      className={`group animate-fade-slide-up flex items-start gap-3 ${isUser ? 'justify-end' : 'justify-start'}`}
+      className={`group animate-fade-slide-up flex flex-col ${isUser ? 'items-end' : 'items-start w-full'}`}
     >
-      {!isUser && (
-        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-[var(--border-01)] bg-[var(--background-neutral-00)] text-[var(--theme-primary-05)] shadow-[var(--shadow-box-00)]">
-          <Bot className="h-4 w-4" />
-        </div>
-      )}
-
       <div
-        className={`flex max-w-[90%] flex-col sm:max-w-[82%] ${isUser ? 'items-end' : 'items-start'}`}
+        className={`flex flex-col ${
+          isUser ? 'max-w-[85%] items-end sm:max-w-[75%]' : 'w-full items-start'
+        }`}
       >
         <div
-          className={`w-full rounded-2xl px-4 py-3 text-sm leading-relaxed ${
+          className={
             isUser
-              ? 'border border-[var(--border-02)] bg-[var(--background-neutral-00)] text-[var(--text-05)] shadow-[var(--shadow-box-00)] dark:bg-[var(--background-tint-03)]'
-              : 'border border-[var(--border-01)] bg-[var(--background-neutral-00)] text-[var(--text-04)] shadow-[var(--shadow-box-00)]'
-          }`}
+              ? 'rounded-2xl bg-[var(--background-tint-02)] px-4 py-2.5 text-[14px] leading-relaxed text-[var(--text-05)]'
+              : 'w-full text-[15px] leading-7 text-[var(--text-04)]'
+          }
         >
           {isUser ? (
             isEditing ? (
@@ -232,7 +225,7 @@ export function ChatMessageBubble({
                     {userAttachments.map((att, idx) => (
                       <span
                         key={`${att.title}-${idx}`}
-                        className="inline-flex items-center gap-1 rounded border border-[var(--border-01)] bg-[var(--background-tint-01)] px-1.5 py-0.5 text-[10px] text-[var(--text-03)]"
+                        className="inline-flex items-center gap-1 rounded border border-[var(--border-01)] bg-[var(--background-neutral-00)] px-1.5 py-0.5 text-[10px] text-[var(--text-03)]"
                       >
                         <FileCode2 className="h-2.5 w-2.5" />
                         {att.title}
@@ -261,206 +254,182 @@ export function ChatMessageBubble({
                   citations={citations}
                   onCitationClick={handleCitationClick}
                 />
-              ) : isStreaming ? (
-                <span className="text-xs italic text-[var(--text-03)]">
-                  Searching enterprise knowledge &amp; generating answer...
-                </span>
               ) : null}
 
-              {isStreaming && (
-                <span className="mt-1 inline-block h-4 w-1.5 animate-pulse rounded-xs bg-[var(--theme-primary-05)] align-middle" />
+              {isStreaming && message.content && (
+                <span className="mt-1 inline-block h-3.5 w-1 animate-pulse rounded-full bg-[var(--theme-primary-05)] align-middle" />
               )}
             </div>
           )}
 
           {!isUser && !isStreaming && (
-            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-01)] pt-2.5">
-              <div className="flex flex-wrap items-center gap-1.5">
-                {message.grounded ? (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-600 dark:text-emerald-300">
-                    <ShieldCheck className="h-3 w-3" />
-                    Grounded in {citations.length} {citations.length === 1 ? 'source' : 'sources'}
-                  </span>
+            <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[var(--text-03)]">
+              <button
+                type="button"
+                onClick={handleCopy}
+                title="Copy response"
+                aria-label="Copy response"
+                className="inline-flex items-center gap-1 rounded-lg p-1.5 text-[var(--text-02)] transition-colors hover:bg-[var(--background-tint-02)] hover:text-[var(--text-05)]"
+              >
+                {copied ? (
+                  <>
+                    <Check className="h-3.5 w-3.5 text-emerald-500" />
+                    <span className="text-[11px] font-medium text-emerald-500">Copied</span>
+                  </>
                 ) : (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-[var(--background-tint-02)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-03)]">
-                    <Sparkles className="h-3 w-3" />
-                    {message.metadata?.model && message.metadata.model !== 'none'
-                      ? message.metadata.model
-                      : 'General AI Response'}
-                  </span>
+                  <Copy className="h-3.5 w-3.5" />
                 )}
+              </button>
 
-                {citations.length > 0 &&
-                  (() => {
-                    const uniqueTypes = Array.from(
-                      new Set(citations.map((c) => c.source_type || 'file'))
-                    ).slice(0, 3);
-                    return (
-                      <div className="inline-flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onOpenSources
-                              ? onOpenSources(message)
-                              : setShowCitations((prev) => !prev)
-                          }
-                          className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold transition-colors ${
-                            isSourcesActive
-                              ? 'border-[var(--theme-primary-05)] bg-[var(--theme-primary-05)] text-white'
-                              : 'border-[var(--border-02)] bg-[var(--background-tint-01)] text-[var(--theme-primary-05)] hover:bg-[var(--theme-primary-01)] dark:text-[var(--theme-primary-04)]'
-                          }`}
-                        >
-                          <span className="flex items-center -space-x-1.5">
-                            {uniqueTypes.map((st) => (
-                              <span
-                                key={st}
-                                className="flex h-4 w-4 items-center justify-center rounded-full border border-[var(--border-01)] bg-[var(--background-neutral-00)]"
-                              >
-                                <SourceTypeIcon sourceType={st} className="h-2.5 w-2.5" />
-                              </span>
-                            ))}
-                          </span>
-                          <span>
-                            {citations.length} {citations.length === 1 ? 'Source' : 'Sources'}
-                          </span>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => setShowCitations((prev) => !prev)}
-                          title={
-                            showCitations ? 'Collapse inline excerpts' : 'Expand inline excerpts'
-                          }
-                          aria-label={
-                            showCitations ? 'Hide inline excerpts' : 'Show inline excerpts'
-                          }
-                          className="inline-flex h-6 w-6 items-center justify-center rounded-full border border-[var(--border-01)] bg-[var(--background-tint-01)] text-[var(--text-03)] hover:text-[var(--text-05)]"
-                        >
-                          {showCitations ? (
-                            <ChevronUp className="h-3 w-3" />
-                          ) : (
-                            <ChevronDown className="h-3 w-3" />
-                          )}
-                        </button>
-                      </div>
-                    );
-                  })()}
-
-                {toolCalls.length > 0 && (
+              {onFeedback && !isTemp && (
+                <>
                   <button
                     type="button"
-                    onClick={() => setShowTools((prev) => !prev)}
-                    className="inline-flex items-center gap-1 rounded-full border border-[var(--border-02)] bg-[var(--theme-primary-01)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--theme-primary-05)]"
+                    onClick={() => handleToggleFeedback('up')}
+                    title="Helpful answer"
+                    aria-label="Thumbs up"
+                    aria-pressed={activeFeedback === 'up'}
+                    className={`rounded-lg p-1.5 transition-colors ${
+                      activeFeedback === 'up'
+                        ? 'bg-emerald-500/15 text-emerald-500'
+                        : 'text-[var(--text-02)] hover:bg-[var(--background-tint-02)] hover:text-[var(--text-05)]'
+                    }`}
                   >
-                    <Wrench className="h-3 w-3" />
-                    <span>
-                      {toolCalls.length} {toolCalls.length === 1 ? 'Tool' : 'Tools'} Used
-                    </span>
-                    {showTools ? (
-                      <ChevronUp className="h-3 w-3" />
-                    ) : (
-                      <ChevronDown className="h-3 w-3" />
-                    )}
+                    <ThumbsUp className="h-3.5 w-3.5" />
                   </button>
-                )}
-
-                {onOpenArtifacts && extractMarkdownArtifacts([message]).length > 0 && (
                   <button
                     type="button"
-                    onClick={() => onOpenArtifacts(message)}
-                    className="inline-flex items-center gap-1 rounded-full border border-[var(--border-01)] bg-[var(--background-tint-01)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--text-04)] hover:border-[var(--theme-primary-05)] hover:text-[var(--theme-primary-04)]"
+                    onClick={() => handleToggleFeedback('down')}
+                    title="Needs improvement"
+                    aria-label="Thumbs down"
+                    aria-pressed={activeFeedback === 'down'}
+                    className={`rounded-lg p-1.5 transition-colors ${
+                      activeFeedback === 'down'
+                        ? 'bg-rose-500/15 text-rose-500'
+                        : 'text-[var(--text-02)] hover:bg-[var(--background-tint-02)] hover:text-[var(--text-05)]'
+                    }`}
                   >
-                    <FileCode2 className="h-3 w-3 text-sky-400" />
-                    <span>
-                      {extractMarkdownArtifacts([message]).length}{' '}
-                      {extractMarkdownArtifacts([message]).length === 1 ? 'Artifact' : 'Artifacts'}
-                    </span>
+                    <ThumbsDown className="h-3.5 w-3.5" />
                   </button>
-                )}
-              </div>
+                </>
+              )}
 
-              <div className="flex items-center gap-1">
-                <VersionSwitcher
-                  versionIndex={message.version_index}
-                  versionCount={message.version_count}
-                  siblingIds={message.sibling_ids}
-                  onSwitchBranch={onSwitchBranch}
-                  disabled={isStreaming}
-                />
+              <button
+                type="button"
+                onClick={() => exportMessageAsMarkdown(message, citations)}
+                title="Export response as Markdown"
+                aria-label="Export response as Markdown"
+                className="rounded-lg p-1.5 text-[var(--text-02)] transition-colors hover:bg-[var(--background-tint-02)] hover:text-[var(--text-05)]"
+              >
+                <Download className="h-3.5 w-3.5" />
+              </button>
 
+              {canRegenerate && onRegenerate && (
                 <button
                   type="button"
-                  onClick={handleCopy}
-                  title="Copy response"
-                  aria-label="Copy response"
-                  className="inline-flex items-center gap-1 rounded-lg px-1.5 py-1 text-[11px] font-medium text-[var(--text-03)] transition-colors hover:bg-[var(--background-tint-02)] hover:text-[var(--text-05)]"
+                  disabled={isRegenerating}
+                  onClick={onRegenerate}
+                  title="Regenerate response"
+                  aria-label="Regenerate response"
+                  className="rounded-lg p-1.5 text-[var(--text-02)] transition-colors hover:bg-[var(--background-tint-02)] hover:text-[var(--text-05)] disabled:opacity-50"
                 >
-                  {copied ? (
-                    <>
-                      <Check className="h-3.5 w-3.5 text-emerald-500" />
-                      <span className="text-emerald-500">Copied</span>
-                    </>
+                  <RefreshCw className={`h-3.5 w-3.5 ${isRegenerating ? 'animate-spin' : ''}`} />
+                </button>
+              )}
+
+              <VersionSwitcher
+                versionIndex={message.version_index}
+                versionCount={message.version_count}
+                siblingIds={message.sibling_ids}
+                onSwitchBranch={onSwitchBranch}
+                disabled={isStreaming}
+              />
+
+              {citations.length > 0 &&
+                (() => {
+                  const uniqueTypes = Array.from(
+                    new Set(citations.map((c) => c.source_type || 'file'))
+                  ).slice(0, 3);
+                  return (
+                    <div className="ml-1 inline-flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onOpenSources
+                            ? onOpenSources(message)
+                            : setShowCitations((prev) => !prev)
+                        }
+                        className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition-colors ${
+                          isSourcesActive
+                            ? 'bg-[var(--theme-primary-01)] text-[var(--theme-primary-05)] dark:text-[var(--theme-primary-04)]'
+                            : 'text-[var(--text-03)] hover:bg-[var(--background-tint-02)] hover:text-[var(--text-05)]'
+                        }`}
+                      >
+                        <span className="flex items-center -space-x-1.5">
+                          {uniqueTypes.map((st) => (
+                            <span
+                              key={st}
+                              className="flex h-4 w-4 items-center justify-center rounded-full border border-[var(--border-01)] bg-[var(--background-neutral-00)] shadow-2xs"
+                            >
+                              <SourceTypeIcon sourceType={st} className="h-2.5 w-2.5" />
+                            </span>
+                          ))}
+                        </span>
+                        <span>Sources</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setShowCitations((prev) => !prev)}
+                        title={
+                          showCitations ? 'Collapse inline excerpts' : 'Expand inline excerpts'
+                        }
+                        aria-label={
+                          showCitations ? 'Hide inline excerpts' : 'Show inline excerpts'
+                        }
+                        className="inline-flex h-6 w-6 items-center justify-center rounded-full text-[var(--text-02)] hover:bg-[var(--background-tint-02)] hover:text-[var(--text-05)]"
+                      >
+                        {showCitations ? (
+                          <ChevronUp className="h-3 w-3" />
+                        ) : (
+                          <ChevronDown className="h-3 w-3" />
+                        )}
+                      </button>
+                    </div>
+                  );
+                })()}
+
+              {toolCalls.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowTools((prev) => !prev)}
+                  className="inline-flex items-center gap-1 rounded-full bg-[var(--background-tint-01)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-03)] hover:text-[var(--text-05)]"
+                >
+                  <Wrench className="h-3 w-3" />
+                  <span>
+                    {toolCalls.length} {toolCalls.length === 1 ? 'Tool' : 'Tools'}
+                  </span>
+                  {showTools ? (
+                    <ChevronUp className="h-3 w-3" />
                   ) : (
-                    <Copy className="h-3.5 w-3.5" />
+                    <ChevronDown className="h-3 w-3" />
                   )}
                 </button>
+              )}
 
-                {onFeedback && !isTemp && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => handleToggleFeedback('up')}
-                      title="Helpful answer"
-                      aria-label="Thumbs up"
-                      aria-pressed={activeFeedback === 'up'}
-                      className={`rounded-lg p-1 transition-colors ${
-                        activeFeedback === 'up'
-                          ? 'bg-emerald-500/20 text-emerald-500'
-                          : 'text-[var(--text-03)] hover:bg-[var(--background-tint-02)] hover:text-[var(--text-05)]'
-                      }`}
-                    >
-                      <ThumbsUp className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleToggleFeedback('down')}
-                      title="Needs improvement"
-                      aria-label="Thumbs down"
-                      aria-pressed={activeFeedback === 'down'}
-                      className={`rounded-lg p-1 transition-colors ${
-                        activeFeedback === 'down'
-                          ? 'bg-rose-500/20 text-rose-500'
-                          : 'text-[var(--text-03)] hover:bg-[var(--background-tint-02)] hover:text-[var(--text-05)]'
-                      }`}
-                    >
-                      <ThumbsDown className="h-3.5 w-3.5" />
-                    </button>
-                  </>
-                )}
-
-                {canRegenerate && onRegenerate && (
-                  <button
-                    type="button"
-                    disabled={isRegenerating}
-                    onClick={onRegenerate}
-                    title="Regenerate response"
-                    aria-label="Regenerate response"
-                    className="inline-flex items-center gap-1 rounded-lg px-1.5 py-1 text-[11px] font-medium text-[var(--text-03)] transition-colors hover:bg-[var(--theme-primary-01)] hover:text-[var(--theme-primary-05)] disabled:opacity-50"
-                  >
-                    <RefreshCw className={`h-3.5 w-3.5 ${isRegenerating ? 'animate-spin' : ''}`} />
-                  </button>
-                )}
-
+              {onOpenArtifacts && extractMarkdownArtifacts([message]).length > 0 && (
                 <button
                   type="button"
-                  onClick={() => exportMessageAsMarkdown(message, citations)}
-                  title="Export response as Markdown"
-                  aria-label="Export response as Markdown"
-                  className="rounded-lg p-1 text-[var(--text-03)] transition-colors hover:bg-[var(--background-tint-02)] hover:text-[var(--text-05)]"
+                  onClick={() => onOpenArtifacts(message)}
+                  className="inline-flex items-center gap-1 rounded-full bg-[var(--background-tint-01)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-03)] hover:text-[var(--theme-primary-05)]"
                 >
-                  <Download className="h-3.5 w-3.5" />
+                  <FileCode2 className="h-3 w-3 text-sky-500" />
+                  <span>
+                    {extractMarkdownArtifacts([message]).length}{' '}
+                    {extractMarkdownArtifacts([message]).length === 1 ? 'Artifact' : 'Artifacts'}
+                  </span>
                 </button>
-              </div>
+              )}
             </div>
           )}
 
@@ -552,12 +521,6 @@ export function ChatMessageBubble({
           </div>
         )}
       </div>
-
-      {isUser && (
-        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-[var(--border-01)] bg-[var(--background-tint-02)] text-[var(--text-04)]">
-          <User className="h-4 w-4" />
-        </div>
-      )}
     </div>
   );
 }

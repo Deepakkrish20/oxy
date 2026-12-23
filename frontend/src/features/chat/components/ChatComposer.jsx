@@ -4,16 +4,21 @@ import {
   AtSign,
   BookOpen,
   Bot,
+  Cpu,
   FileCode2,
   GitBranch,
+  Globe,
+  Image as ImageIcon,
   ListPlus,
   Loader2,
   Paperclip,
   Slash,
   Sparkles,
   Square,
+  Terminal,
   X,
 } from 'lucide-react';
+import { ActionsPopover } from '@/features/chat/components/ActionsPopover';
 import { EntryPickerPopover } from '@/features/chat/components/EntryPickerPopover';
 import { MultiModelSelector } from '@/features/chat/components/MultiModelSelector';
 import { QueuedMessageBar } from '@/features/chat/components/QueuedMessageBar';
@@ -70,6 +75,21 @@ export function ChatComposer({
   onRemovePasteTile,
   deepResearchEnabled = false,
   onToggleDeepResearch,
+  knowledgeBases = [],
+  selectedKbIds = [],
+  onChangeSelectedKbs,
+  internalSearchEnabled = true,
+  onToggleInternalSearch,
+  webSearchEnabled = false,
+  onToggleWebSearch,
+  codeInterpreterEnabled = false,
+  onToggleCodeInterpreter,
+  imageGenConfigured = false,
+  imageGenEnabled = false,
+  onToggleImageGen,
+  integrations = [],
+  selectedIntegrationIds = [],
+  onToggleIntegration,
 }) {
   const textareaRef = useRef(null);
   const fileInputRef = useRef(null);
@@ -178,7 +198,17 @@ export function ChatComposer({
     onSend();
   };
 
-  const hasContextChips = Boolean(selectedSkill || selectedAgent || pasteTiles.length > 0);
+  const selectedIntegrations = integrations.filter((i) => selectedIntegrationIds.includes(i.id));
+  const hasContextChips = Boolean(
+    selectedSkill ||
+      selectedAgent ||
+      pasteTiles.length > 0 ||
+      webSearchEnabled ||
+      codeInterpreterEnabled ||
+      imageGenEnabled ||
+      !internalSearchEnabled ||
+      selectedIntegrations.length > 0
+  );
   const canSubmit = Boolean(draft.trim() || pasteTiles.length > 0);
 
   return (
@@ -216,7 +246,7 @@ export function ChatComposer({
           </div>
         )}
 
-        <div className="theme-transition relative rounded-2xl border border-[var(--border-01)] bg-[var(--background-neutral-00)] p-2.5 shadow-[var(--shadow-box-01)] focus-within:border-[var(--border-02)]">
+        <div className="cube-composer-accent theme-transition relative rounded-2xl border border-[var(--border-01)] bg-[var(--background-neutral-00)] px-3 pt-3 pb-2 shadow-[var(--shadow-box-01)] focus-within:border-[var(--border-02)]">
           <EntryPickerPopover
             open={Boolean(pickerState && pickerEntries.length > 0)}
             trigger={pickerState?.trigger || '/'}
@@ -258,6 +288,83 @@ export function ChatComposer({
                   </button>
                 </span>
               )}
+
+              {!internalSearchEnabled && (
+                <span className="inline-flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[11px] font-medium text-amber-400">
+                  <span>Internal Search Off</span>
+                  <button
+                    type="button"
+                    onClick={() => onToggleInternalSearch?.(true)}
+                    aria-label="Re-enable internal search"
+                    className="rounded p-0.5 hover:bg-black/10"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </span>
+              )}
+
+              {webSearchEnabled && (
+                <span className="inline-flex items-center gap-1 rounded-lg border border-[var(--theme-primary-05)]/50 bg-[var(--theme-primary-01)] px-2 py-1 text-[11px] font-semibold text-[var(--theme-primary-05)]">
+                  <Globe className="h-3 w-3" />
+                  <span>Web Search</span>
+                  <button
+                    type="button"
+                    onClick={() => onToggleWebSearch?.(false)}
+                    aria-label="Disable web search"
+                    className="rounded p-0.5 hover:bg-black/10"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </span>
+              )}
+
+              {codeInterpreterEnabled && (
+                <span className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2 py-1 text-[11px] font-semibold text-emerald-400">
+                  <Terminal className="h-3 w-3" />
+                  <span>Code Interpreter</span>
+                  <button
+                    type="button"
+                    onClick={() => onToggleCodeInterpreter?.(false)}
+                    aria-label="Disable code interpreter"
+                    className="rounded p-0.5 hover:bg-black/10"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </span>
+              )}
+
+              {imageGenEnabled && (
+                <span className="inline-flex items-center gap-1 rounded-lg border border-violet-500/40 bg-violet-500/10 px-2 py-1 text-[11px] font-semibold text-violet-300">
+                  <ImageIcon className="h-3 w-3" />
+                  <span>Image Generation</span>
+                  <button
+                    type="button"
+                    onClick={() => onToggleImageGen?.(false)}
+                    aria-label="Disable image generation"
+                    className="rounded p-0.5 hover:bg-black/10"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </span>
+              )}
+
+              {selectedIntegrations.map((item) => (
+                <span
+                  key={item.id}
+                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-02)] bg-[var(--background-tint-02)] px-2 py-1 text-[11px] font-medium text-[var(--text-05)]"
+                >
+                  <Cpu className="h-3 w-3 text-[var(--theme-primary-05)]" />
+                  <span>{item.name}</span>
+                  <button
+                    type="button"
+                    onClick={() => onToggleIntegration?.(item.id)}
+                    aria-label={`Remove ${item.name}`}
+                    className="rounded p-0.5 hover:bg-black/10"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </span>
+              ))}
 
               {pasteTiles.map((tile) => (
                 <div
@@ -358,6 +465,25 @@ export function ChatComposer({
                 )}
                 <span>{isUploading ? 'Uploading...' : 'Attach'}</span>
               </button>
+
+              <ActionsPopover
+                disabled={isStreaming}
+                knowledgeBases={knowledgeBases}
+                selectedKbIds={selectedKbIds}
+                onChangeSelectedKbs={onChangeSelectedKbs}
+                internalSearchEnabled={internalSearchEnabled}
+                onToggleInternalSearch={onToggleInternalSearch}
+                webSearchEnabled={webSearchEnabled}
+                onToggleWebSearch={onToggleWebSearch}
+                codeInterpreterEnabled={codeInterpreterEnabled}
+                onToggleCodeInterpreter={onToggleCodeInterpreter}
+                imageGenConfigured={imageGenConfigured}
+                imageGenEnabled={imageGenEnabled}
+                onToggleImageGen={onToggleImageGen}
+                integrations={integrations}
+                selectedIntegrationIds={selectedIntegrationIds}
+                onToggleIntegration={onToggleIntegration}
+              />
 
               {skills.length > 0 && (
                 <button

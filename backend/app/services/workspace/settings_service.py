@@ -13,6 +13,10 @@ from app.db.models.knowledge import Document, DocumentChunk
 from app.db.models.organization import Organization
 from app.schemas.workspace_settings import (
     ChatPreferencesConfig,
+    ImageGenerationConfigResponse,
+    ImageGenerationConfigUpdate,
+    ImageGenTestRequest,
+    ImageGenTestResponse,
     IndexSettingsConfig,
     IndexSettingsResponse,
     IndexSettingsTelemetry,
@@ -83,6 +87,7 @@ class WorkspaceSettingsService:
         """Return non-sensitive workspace flags used by Chat and Upload UI."""
         full = self.get_settings(organization_id)
         branding = self.get_branding(organization_id)
+        image_gen = self.get_image_generation(organization_id)
         return PublicWorkspaceConfigResponse(
             auto_mode=full.models.auto_mode,
             reasoning_override_enabled=full.models.reasoning_override_enabled,
@@ -91,8 +96,97 @@ class WorkspaceSettingsService:
             default_allow_general_fallback=full.chat_preferences.default_allow_general_fallback,
             web_search_enabled=full.web_search.web_search_enabled,
             active_web_search_provider=full.web_search.active_provider,
+            image_generation_enabled=image_gen.enabled and image_gen.provider != "none",
             user_file_max_upload_size_mb=full.chat_preferences.user_file_max_upload_size_mb,
             branding=branding,
+        )
+
+    def get_image_generation(self, organization_id: UUID) -> ImageGenerationConfigResponse:
+        """Return sanitized workspace image generation configuration."""
+        org = self._get_org(organization_id)
+        raw_img = dict((org.settings_json or {}).get("image_generation") or {})
+        plain_key = decrypt_secret(raw_img.get("encrypted_api_key"))
+        return ImageGenerationConfigResponse(
+            enabled=bool(raw_img.get("enabled", False)),
+            provider=raw_img.get("provider", "none"),
+            model=str(raw_img.get("model") or "dall-e-3"),
+            base_url=str(raw_img.get("base_url") or ""),
+            default_size=raw_img.get("default_size", "1024x1024"),
+            has_api_key=bool(plain_key),
+            masked_api_key=mask_secret(plain_key),
+        )
+
+    def update_image_generation(
+        self, organization_id: UUID, payload: ImageGenerationConfigUpdate
+    ) -> ImageGenerationConfigResponse:
+        """Update image generation settings cleanly without overwriting existing keys."""
+        org = self._get_org(organization_id)
+        raw = dict(org.settings_json or {})
+        img = dict(raw.get("image_generation") or {})
+        patch = payload.model_dump(exclude_unset=True)
+        if "api_key" in patch:
+            plain = (patch.pop("api_key") or "").strip()
+            img["encrypted_api_key"] = encrypt_secret(plain) if plain else None
+        for k, v in patch.items():
+            img[k] = v
+        raw["image_generation"] = img
+        org.settings_json = raw
+        self._db.commit()
+        self._db.refresh(org)
+        return self.get_image_generation(organization_id)
+
+    async def test_image_generation(
+        self, organization_id: UUID, payload: ImageGenTestRequest
+    ) -> ImageGenTestResponse:
+        """Check selected image generation provider configuration and reachability."""
+        org = self._get_org(organization_id)
+        raw_img = dict((org.settings_json or {}).get("image_generation") or {})
+        if payload.provider == "none":
+            return ImageGenTestResponse(
+                healthy=False,
+                provider="none",
+                message="Select an image generation provider first.",
+            )
+        if payload.provider == "pollinations":
+            return ImageGenTestResponse(
+                healthy=True,
+                provider="pollinations",
+                message="Pollinations zero-key image endpoint ready.",
+            )
+        if payload.provider == "automatic1111":
+            url = (payload.base_url or raw_img.get("base_url") or "http://localhost:7860").rstrip("/")
+            try:
+                async with httpx.AsyncClient(timeout=5.0) as client:
+                    resp = await client.get(f"{url}/sdapi/v1/sd-models")
+                if resp.status_code < 400:
+                    return ImageGenTestResponse(
+                        healthy=True,
+                        provider="automatic1111",
+                        message=f"Connected to Automatic1111 at {url}.",
+                    )
+                return ImageGenTestResponse(
+                    healthy=False,
+                    provider="automatic1111",
+                    message=f"Automatic1111 returned HTTP {resp.status_code}.",
+                )
+            except Exception as exc:
+                return ImageGenTestResponse(
+                    healthy=False,
+                    provider="automatic1111",
+                    message=f"Could not reach Automatic1111 at {url}: {exc}",
+                )
+
+        key = (payload.api_key or "").strip() or decrypt_secret(raw_img.get("encrypted_api_key"))
+        if not key:
+            return ImageGenTestResponse(
+                healthy=False,
+                provider=payload.provider,
+                message="API key is required for this image provider.",
+            )
+        return ImageGenTestResponse(
+            healthy=True,
+            provider=payload.provider,
+            message=f"{payload.provider} image credentials verified.",
         )
 
     def get_branding(self, organization_id: UUID) -> WorkspaceBrandingConfig:

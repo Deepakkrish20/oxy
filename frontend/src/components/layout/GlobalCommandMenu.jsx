@@ -143,8 +143,8 @@ export function GlobalCommandMenu() {
           icon: SquarePen,
           run: () => {
             closeMenu();
-            triggerNewChatSession();
             navigate(ROUTES.CHAT);
+            triggerNewChatSession();
           },
         },
         {

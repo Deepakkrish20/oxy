@@ -18,7 +18,12 @@ import { clearAuthTokens } from '@/services/apiClient';
 import { authService } from '@/services/authService';
 import { useAppStore } from '@/store/useAppStore';
 
-export function AccountPopover({ pathname, onNavigate }) {
+export function AccountPopover({
+  pathname,
+  onNavigate,
+  collapsed = false,
+  darkSurface = false,
+}) {
   const navigate = useNavigate();
   const rootRef = useRef(null);
   const [open, setOpen] = useState(false);
@@ -28,7 +33,7 @@ export function AccountPopover({ pathname, onNavigate }) {
   const { data: healthData, isError: healthError } = useHealthQuery();
 
   const inSettings = getSidebarWindow(pathname) === 'settings';
-  const displayName = currentUser?.name || 'Workspace User';
+  const displayName = currentUser?.name || 'Admin';
   const displayEmail = currentUser?.email || 'admin@cube.local';
   const initials = displayName
     .split(/\s+/)
@@ -85,7 +90,7 @@ export function AccountPopover({ pathname, onNavigate }) {
   const unreadAlerts = healthError ? 1 : 0;
 
   return (
-    <div ref={rootRef} className="relative flex justify-center">
+    <div ref={rootRef} className={`relative ${collapsed ? 'flex justify-center' : 'w-full'}`}>
       <button
         type="button"
         onClick={() => {
@@ -95,17 +100,28 @@ export function AccountPopover({ pathname, onNavigate }) {
         aria-label={`Account menu (${displayName})`}
         aria-expanded={open}
         title={displayName}
-        className={`relative flex h-9 w-9 items-center justify-center rounded-lg transition-colors ${
-          open || inSettings
-            ? 'bg-[var(--background-neutral-00)] text-[var(--text-05)] shadow-[var(--shadow-box-00)]'
-            : 'hover:bg-[var(--background-tint-04)]'
+        className={`relative flex items-center rounded-lg transition-colors ${
+          collapsed
+            ? 'h-9 w-9 justify-center'
+            : 'h-9 w-full justify-start gap-2.5 px-2.5 text-left'
+        } ${
+          darkSurface
+            ? open || inSettings
+              ? 'bg-[var(--sidebar-active)] text-white'
+              : 'text-[var(--sidebar-text-muted)] hover:bg-[var(--sidebar-hover)] hover:text-white'
+            : open || inSettings
+              ? 'bg-[var(--background-neutral-00)] text-[var(--text-05)] shadow-[var(--shadow-box-00)]'
+              : 'hover:bg-[var(--background-tint-04)]'
         }`}
       >
-        <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[var(--theme-primary-05)] text-[11px] font-semibold text-white">
-          {initials || 'CU'}
+        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-white/15 text-[10px] font-bold text-white ring-1 ring-white/25">
+          {initials || 'AD'}
         </span>
+        {!collapsed && (
+          <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{displayName}</span>
+        )}
         {unreadAlerts > 0 && (
-          <span className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-amber-500 ring-2 ring-[var(--background-tint-03)]" />
+          <span className="h-2 w-2 shrink-0 rounded-full bg-amber-400" />
         )}
       </button>
 
@@ -113,7 +129,7 @@ export function AccountPopover({ pathname, onNavigate }) {
         <div
           role="dialog"
           aria-label="Account Menu"
-          className="animate-fade-slide-up fixed bottom-3 left-14 z-50 w-68 rounded-xl border border-[var(--border-01)] bg-[var(--background-neutral-00)] p-1.5 shadow-[var(--shadow-box-02)] dark:bg-[var(--background-tint-02)]"
+          className="animate-fade-slide-up fixed bottom-14 left-3 z-50 w-68 rounded-xl border border-[var(--border-01)] bg-[var(--background-neutral-00)] p-1.5 text-[var(--text-05)] shadow-[var(--shadow-box-02)] dark:bg-[var(--background-tint-02)]"
         >
           {view === 'main' && (
             <div className="flex flex-col gap-1">

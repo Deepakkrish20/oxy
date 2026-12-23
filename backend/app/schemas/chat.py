@@ -61,6 +61,26 @@ class ChatQueryRequest(BaseModel):
         default=False,
         description="Enable multi-step Deep Research planner + parallel subagent orchestrator.",
     )
+    internal_search_enabled: bool = Field(
+        default=True,
+        description="Include internal workspace Knowledge Base retrieval during this turn.",
+    )
+    web_search_enabled: bool = Field(
+        default=False,
+        description="Run live web search and include web citations in this turn.",
+    )
+    code_interpreter_enabled: bool = Field(
+        default=False,
+        description="Expose the safe Python Code Sandbox tool directly to this turn.",
+    )
+    image_generation_enabled: bool = Field(
+        default=False,
+        description="Invoke the workspace Image Generation provider for this prompt.",
+    )
+    integration_ids: list[UUID] = Field(
+        default_factory=list,
+        description="Optional ActionIntegration UUIDs toggled from the composer actions menu.",
+    )
     allow_general_fallback: bool = Field(
         default=False,
         description=(

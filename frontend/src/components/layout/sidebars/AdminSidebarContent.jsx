@@ -4,11 +4,12 @@ import { Search, X } from 'lucide-react';
 import { ADMIN_SIDEBAR_SECTIONS } from '@/lib/sidebarConfig';
 import {
   BrandedSidebarHeader,
+  SidebarFooter,
   SidebarSection,
   SidebarTab,
 } from '@/components/layout/sidebars/SidebarPrimitives';
 
-export function AdminSidebarContent({ onNavigate }) {
+export function AdminSidebarContent({ folded = false, onToggleFold, onNavigate }) {
   const location = useLocation();
   const [query, setQuery] = useState('');
 
@@ -23,23 +24,28 @@ export function AdminSidebarContent({ onNavigate }) {
 
   return (
     <>
-      <BrandedSidebarHeader railWindow="admin" onNavigate={onNavigate}>
+      <BrandedSidebarHeader
+        railWindow="admin"
+        folded={folded}
+        onToggleFold={onToggleFold}
+        onNavigate={onNavigate}
+      >
         <div className="relative">
-          <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-02)]" />
+          <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-white/55" />
           <input
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Filter admin settings..."
+            placeholder="Search..."
             aria-label="Filter admin settings"
-            className="h-8 w-full rounded-lg border border-[var(--border-01)] bg-[var(--background-neutral-00)] pr-7 pl-8 text-xs text-[var(--text-05)] placeholder:text-[var(--text-02)] focus:border-[var(--theme-primary-05)] focus:outline-none dark:bg-[var(--background-tint-03)]"
+            className="h-8 w-full rounded-lg border border-[var(--sidebar-border)] bg-[var(--sidebar-input-bg)] pr-7 pl-8 text-xs text-white placeholder:text-white/50 focus:border-white/40 focus:outline-none"
           />
           {query && (
             <button
               type="button"
               onClick={() => setQuery('')}
               aria-label="Clear filter"
-              className="absolute top-1/2 right-2 -translate-y-1/2 rounded p-0.5 text-[var(--text-02)] hover:text-[var(--text-05)]"
+              className="absolute top-1/2 right-2 -translate-y-1/2 rounded p-0.5 text-white/60 hover:text-white"
             >
               <X className="h-3 w-3" />
             </button>
@@ -47,14 +53,14 @@ export function AdminSidebarContent({ onNavigate }) {
         </div>
       </BrandedSidebarHeader>
 
-      <div className="cube-sidebar-scroll px-2.5 pb-4">
+      <div className={`cube-sidebar-scroll pb-4 ${folded ? 'px-2' : 'px-2.5'}`}>
         {filteredSections.length === 0 ? (
-          <p className="px-3 py-4 text-xs text-[var(--text-02)]">
+          <p className="px-3 py-4 text-xs text-white/60">
             No admin settings match &ldquo;{query}&rdquo;.
           </p>
         ) : (
           filteredSections.map((section) => (
-            <SidebarSection key={section.id} title={section.title}>
+            <SidebarSection key={section.id} title={section.title} folded={folded}>
               {section.items.map((item) => {
                 const isSelected = item.exact
                   ? location.pathname === item.to
@@ -64,6 +70,8 @@ export function AdminSidebarContent({ onNavigate }) {
                     key={item.id}
                     icon={item.icon}
                     to={item.to}
+                    folded={folded}
+                    tooltip={item.label}
                     selected={isSelected}
                     onClick={onNavigate}
                   >
@@ -75,6 +83,8 @@ export function AdminSidebarContent({ onNavigate }) {
           ))
         )}
       </div>
+
+      <SidebarFooter mode="admin" folded={folded} onNavigate={onNavigate} />
     </>
   );
 }

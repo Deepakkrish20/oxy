@@ -327,21 +327,56 @@ function parseBlocks(content) {
 
     if (/^[-*+]\s+/.test(trimmed)) {
       const items = [];
-      while (i < lines.length && /^[-*+]\s+/.test(lines[i].trim())) {
-        items.push(lines[i].trim().replace(/^[-*+]\s+/, ''));
-        i += 1;
+      while (i < lines.length) {
+        const curTrim = lines[i].trim();
+        if (/^[-*+]\s+/.test(curTrim)) {
+          items.push(curTrim.replace(/^[-*+]\s+/, ''));
+          i += 1;
+        } else if (!curTrim && i + 1 < lines.length && /^[-*+]\s+/.test(lines[i + 1].trim())) {
+          i += 1;
+        } else {
+          break;
+        }
       }
       blocks.push({ type: 'ul', items });
       continue;
     }
 
-    if (/^\d+\.\s+/.test(trimmed)) {
+    const olStartMatch = trimmed.match(/^(\d+)\.\s+(.+)$/);
+    if (olStartMatch) {
+      const start = Number(olStartMatch[1]) || 1;
       const items = [];
-      while (i < lines.length && /^\d+\.\s+/.test(lines[i].trim())) {
-        items.push(lines[i].trim().replace(/^\d+\.\s+/, ''));
-        i += 1;
+      while (i < lines.length) {
+        const rawLine = lines[i];
+        const curTrim = rawLine.trim();
+        const olMatch = curTrim.match(/^(\d+)\.\s+(.+)$/);
+        if (olMatch) {
+          items.push({
+            number: Number(olMatch[1]) || items.length + start,
+            text: olMatch[2],
+            subItems: [],
+          });
+          i += 1;
+          continue;
+        }
+        // Absorb indented sub-bullets directly underneath the current numbered item
+        if (/^(?:\s{2,}|\t)[-*+]\s+/.test(rawLine) && items.length > 0) {
+          items[items.length - 1].subItems.push(curTrim.replace(/^[-*+]\s+/, ''));
+          i += 1;
+          continue;
+        }
+        // Allow a single blank line inside a numbered list if the next line continues the list
+        if (
+          !curTrim &&
+          i + 1 < lines.length &&
+          (/^\d+\.\s+/.test(lines[i + 1].trim()) || /^(?:\s{2,}|\t)[-*+]\s+/.test(lines[i + 1]))
+        ) {
+          i += 1;
+          continue;
+        }
+        break;
       }
-      blocks.push({ type: 'ol', items });
+      blocks.push({ type: 'ol', start, items });
       continue;
     }
 
@@ -425,12 +460,35 @@ export function MarkdownRenderer({ content, citations = [], onCitationClick }) {
 
         if (block.type === 'ol') {
           return (
-            <ol key={`b-${idx}`} className="list-decimal space-y-1 pl-5">
-              {block.items.map((item, itemIdx) => (
-                <li key={`b-${idx}-ol-${itemIdx}`}>
-                  {renderInline(item, { ...inlineProps, keyPrefix: `b-${idx}-ol-${itemIdx}` })}
-                </li>
-              ))}
+            <ol
+              key={`b-${idx}`}
+              start={block.start || 1}
+              className="list-decimal space-y-1.5 pl-5"
+            >
+              {block.items.map((item, itemIdx) => {
+                const text = typeof item === 'string' ? item : item.text;
+                const value = typeof item === 'object' && item.number ? item.number : undefined;
+                const subItems = typeof item === 'object' ? item.subItems || [] : [];
+                return (
+                  <li key={`b-${idx}-ol-${itemIdx}`} value={value}>
+                    <div>
+                      {renderInline(text, { ...inlineProps, keyPrefix: `b-${idx}-ol-${itemIdx}` })}
+                    </div>
+                    {subItems.length > 0 && (
+                      <ul className="mt-1 list-disc space-y-1 pl-5">
+                        {subItems.map((sub, subIdx) => (
+                          <li key={`b-${idx}-ol-${itemIdx}-sub-${subIdx}`}>
+                            {renderInline(sub, {
+                              ...inlineProps,
+                              keyPrefix: `b-${idx}-ol-${itemIdx}-sub-${subIdx}`,
+                            })}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </li>
+                );
+              })}
             </ol>
           );
         }

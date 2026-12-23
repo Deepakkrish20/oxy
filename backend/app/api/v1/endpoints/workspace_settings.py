@@ -11,6 +11,10 @@ from app.api.dependencies import (
 )
 from app.schemas.common import ApiResponse
 from app.schemas.workspace_settings import (
+    ImageGenerationConfigResponse,
+    ImageGenerationConfigUpdate,
+    ImageGenTestRequest,
+    ImageGenTestResponse,
     IndexSettingsResponse,
     IndexSettingsUpdateRequest,
     PublicWorkspaceConfigResponse,
@@ -141,3 +145,47 @@ def update_admin_branding(
     """Save workspace branding preferences."""
     updated = WorkspaceSettingsService(db).update_branding(ctx.organization_id, payload)
     return ApiResponse(success=True, message="Workspace branding updated.", data=updated)
+
+
+@router.get(
+    "/admin/image-generation",
+    response_model=ApiResponse[ImageGenerationConfigResponse],
+    summary="Get workspace image generation configuration",
+)
+def get_admin_image_generation(
+    ctx: TenantContext = Depends(require_admin),
+    db: Session = Depends(get_db_session),
+) -> ApiResponse[ImageGenerationConfigResponse]:
+    """Return workspace image generation provider settings."""
+    data = WorkspaceSettingsService(db).get_image_generation(ctx.organization_id)
+    return ApiResponse(success=True, data=data)
+
+
+@router.patch(
+    "/admin/image-generation",
+    response_model=ApiResponse[ImageGenerationConfigResponse],
+    summary="Update workspace image generation configuration",
+)
+def update_admin_image_generation(
+    payload: ImageGenerationConfigUpdate,
+    ctx: TenantContext = Depends(require_admin),
+    db: Session = Depends(get_db_session),
+) -> ApiResponse[ImageGenerationConfigResponse]:
+    """Save image generation provider configuration."""
+    updated = WorkspaceSettingsService(db).update_image_generation(ctx.organization_id, payload)
+    return ApiResponse(success=True, message="Image generation settings saved.", data=updated)
+
+
+@router.post(
+    "/admin/image-generation/test",
+    response_model=ApiResponse[ImageGenTestResponse],
+    summary="Test image generation provider connectivity",
+)
+async def test_image_generation_provider(
+    payload: ImageGenTestRequest,
+    ctx: TenantContext = Depends(require_admin),
+    db: Session = Depends(get_db_session),
+) -> ApiResponse[ImageGenTestResponse]:
+    """Validate image generation endpoint or API key."""
+    result = await WorkspaceSettingsService(db).test_image_generation(ctx.organization_id, payload)
+    return ApiResponse(success=True, data=result)

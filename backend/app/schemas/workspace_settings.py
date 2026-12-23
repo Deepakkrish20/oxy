@@ -5,6 +5,9 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 SearchProviderType = Literal["none", "duckduckgo", "exa", "tavily", "serper", "brave"]
+ImageGenProviderType = Literal[
+    "none", "openai", "openai_compatible", "automatic1111", "pollinations"
+]
 
 
 class ModelRoleConfig(BaseModel):
@@ -109,6 +112,7 @@ class PublicWorkspaceConfigResponse(BaseModel):
     default_allow_general_fallback: bool = True
     web_search_enabled: bool = False
     active_web_search_provider: SearchProviderType = "none"
+    image_generation_enabled: bool = False
     user_file_max_upload_size_mb: int = 25
     branding: WorkspaceBrandingConfig = Field(default_factory=WorkspaceBrandingConfig)
 
@@ -164,6 +168,45 @@ class WebSearchTestRequest(BaseModel):
 
 class WebSearchTestResponse(BaseModel):
     """Result of testing web search connectivity."""
+
+    healthy: bool
+    provider: str
+    message: str
+
+
+class ImageGenerationConfigResponse(BaseModel):
+    """Sanitized organization image generation configuration."""
+
+    enabled: bool = False
+    provider: ImageGenProviderType = "none"
+    model: str = "dall-e-3"
+    base_url: str = ""
+    default_size: Literal["1024x1024", "1024x1792", "1792x1024"] = "1024x1024"
+    has_api_key: bool = False
+    masked_api_key: str | None = None
+
+
+class ImageGenerationConfigUpdate(BaseModel):
+    """Partial update for workspace image generation configuration."""
+
+    enabled: bool | None = None
+    provider: ImageGenProviderType | None = None
+    model: str | None = Field(default=None, max_length=120)
+    base_url: str | None = Field(default=None, max_length=512)
+    default_size: Literal["1024x1024", "1024x1792", "1792x1024"] | None = None
+    api_key: str | None = Field(default=None, max_length=512)
+
+
+class ImageGenTestRequest(BaseModel):
+    """Validate image generation provider connectivity."""
+
+    provider: ImageGenProviderType
+    base_url: str | None = Field(default=None, max_length=512)
+    api_key: str | None = Field(default=None, max_length=512)
+
+
+class ImageGenTestResponse(BaseModel):
+    """Connectivity check result for image generation."""
 
     healthy: bool
     provider: str

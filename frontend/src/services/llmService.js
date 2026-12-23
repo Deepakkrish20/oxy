@@ -48,4 +48,16 @@ export const llmService = {
   async updateAdminBranding(payload) {
     return apiClient.patch('/admin/branding', payload);
   },
+
+  async getImageGenConfig() {
+    return apiClient.get('/admin/image-generation');
+  },
+
+  async updateImageGenConfig(payload) {
+    return apiClient.patch('/admin/image-generation', payload);
+  },
+
+  async testImageGenConfig(payload) {
+    return apiClient.post('/admin/image-generation/test', payload);
+  },
 };

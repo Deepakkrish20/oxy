@@ -1,5 +1,6 @@
 """RAG pipeline interfaces, vector store, ingestion, and orchestrator (Owned by Member 1)."""
 
+from app.services.rag.catalog import WorkspaceCatalogService, WorkspaceInventoryResult
 from app.services.rag.context import ConstructedContext, ContextBuilder
 from app.services.rag.history import ConversationHistoryBuilder
 from app.services.rag.hybrid_search import HybridSearchService, SearchMode
@@ -37,6 +38,8 @@ __all__ = [
     "RetrievalServiceInterface",
     "SearchMode",
     "VectorSearchInterface",
+    "WorkspaceCatalogService",
+    "WorkspaceInventoryResult",
     "apply_permission_filters",
     "verify_kb_scope",
 ]

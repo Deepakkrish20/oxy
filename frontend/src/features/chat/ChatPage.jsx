@@ -25,6 +25,7 @@ import {
   useUpdateConversationMutation,
 } from '@/hooks/useChatQueries';
 import { useUploadDocumentMutation } from '@/hooks/useDocumentQueries';
+import { useIntegrationsQuery } from '@/hooks/useCustomizeQueries';
 import { useKnowledgeBasesQuery } from '@/hooks/useKnowledgeBaseQueries';
 import { useLlmModelsQuery, usePublicWorkspaceConfigQuery } from '@/hooks/useLlmQueries';
 import { PROJECTS_QUERY_KEYS, useProjectsQuery } from '@/hooks/useProjectQueries';
@@ -71,6 +72,11 @@ export function ChatPage() {
   const [selectedKbIds, setSelectedKbIds] = useState([]);
   const [streamEnabled, setStreamEnabled] = useState(true);
   const [deepResearchEnabled, setDeepResearchEnabled] = useState(false);
+  const [internalSearchEnabled, setInternalSearchEnabled] = useState(true);
+  const [webSearchEnabled, setWebSearchEnabled] = useState(false);
+  const [codeInterpreterEnabled, setCodeInterpreterEnabled] = useState(false);
+  const [imageGenEnabled, setImageGenEnabled] = useState(false);
+  const [selectedIntegrationIds, setSelectedIntegrationIds] = useState([]);
   const [allowGeneralFallback, setAllowGeneralFallback] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [showArchived, setShowArchived] = useState(false);
@@ -83,18 +89,25 @@ export function ChatPage() {
   const messagesEndRef = useRef(null);
   const launchedPromptRef = useRef(false);
   const sendLatestRef = useRef(null);
+  const prevSearchConvRef = useRef(searchParams.get('conversation'));
+  const prevSearchAgentRef = useRef(searchParams.get('agentId'));
+  const prevSearchProjectRef = useRef(searchParams.get('projectId'));
+  const prevResetCounterRef = useRef(chatResetCounter);
 
   const agentsQuery = useAgentsQuery();
   const conversationsQuery = useConversationsQuery({
     includeArchived: showArchived,
     q: searchQuery,
   });
-  const messagesQuery = useConversationMessagesQuery(activeConversationId);
+  const messagesQuery = useConversationMessagesQuery(activeConversationId, {
+    enabled: Boolean(activeConversationId) && !isStreaming,
+  });
   const knowledgeBasesQuery = useKnowledgeBasesQuery();
   const projectsQuery = useProjectsQuery();
   const llmModelsQuery = useLlmModelsQuery();
   const publicWorkspaceQuery = usePublicWorkspaceConfigQuery();
   const chatSkillsQuery = useChatSkillsQuery();
+  const integrationsQuery = useIntegrationsQuery();
   const sendMessageMutation = useSendMessageMutation();
   const regenerateMutation = useRegenerateMessageMutation();
   const editMessageMutation = useEditMessageMutation();
@@ -113,6 +126,7 @@ export function ChatPage() {
   const activeProject = projects.find((p) => p.id === selectedProjectId) || null;
   const llmModels = llmModelsQuery.data?.data?.models || [];
   const chatSkills = chatSkillsQuery.data?.data || [];
+  const integrations = integrationsQuery.data?.data || [];
   const serverMessages = useMemo(() => messagesQuery.data?.data?.items || [], [messagesQuery.data]);
 
   const primaryModelKey = selectedModelKeys[0] || '';
@@ -174,11 +188,17 @@ export function ChatPage() {
 
   const handleNewChat = () => {
     abortRef.current?.abort();
+    prevSearchConvRef.current = null;
+    prevSearchProjectRef.current = null;
     setIsStreaming(false);
     setActiveConversationId(null);
+    setSelectedProjectId('');
     setLocalMessages([]);
     setChatError(null);
     setChatNotice(null);
+    if (searchParams.toString()) {
+      setSearchParams({}, { replace: true });
+    }
   };
 
   const handleSelectConversation = (conversationId) => {
@@ -408,6 +428,11 @@ export function ChatPage() {
       attachments: attachmentsPayload,
       stream: streamEnabled,
       deep_research: deepResearchEnabled,
+      internal_search_enabled: internalSearchEnabled,
+      web_search_enabled: webSearchEnabled,
+      code_interpreter_enabled: codeInterpreterEnabled,
+      image_generation_enabled: imageGenEnabled,
+      integration_ids: selectedIntegrationIds,
       allow_general_fallback: allowGeneralFallback,
     };
 
@@ -699,23 +724,36 @@ export function ChatPage() {
 
   useEffect(() => {
     const convParam = searchParams.get('conversation');
-    if (convParam && convParam !== activeConversationId) {
-      setLocalMessages([]);
-      setChatError(null);
-      setActiveConversationId(convParam);
+    if (convParam !== prevSearchConvRef.current) {
+      prevSearchConvRef.current = convParam;
+      if (convParam) {
+        setLocalMessages([]);
+        setChatError(null);
+        setActiveConversationId(convParam);
+      }
     }
     const agentParam = searchParams.get('agentId');
-    if (agentParam !== null && agentParam !== selectedAgentId) {
-      setSelectedAgentId(agentParam);
+    if (agentParam !== prevSearchAgentRef.current) {
+      prevSearchAgentRef.current = agentParam;
+      if (agentParam !== null) {
+        setSelectedAgentId(agentParam);
+      }
     }
     const projectParam = searchParams.get('projectId');
-    if (projectParam !== null && projectParam !== selectedProjectId) {
-      setSelectedProjectId(projectParam);
+    if (projectParam !== prevSearchProjectRef.current) {
+      prevSearchProjectRef.current = projectParam;
+      if (projectParam !== null) {
+        setSelectedProjectId(projectParam);
+      }
     }
-  }, [searchParams, activeConversationId, selectedAgentId, selectedProjectId]);
+  }, [searchParams]);
 
   useEffect(() => {
-    if (chatResetCounter > 0) {
+    if (chatResetCounter !== prevResetCounterRef.current) {
+      prevResetCounterRef.current = chatResetCounter;
+      prevSearchConvRef.current = null;
+      prevSearchAgentRef.current = null;
+      prevSearchProjectRef.current = null;
       abortRef.current?.abort();
       setIsStreaming(false);
       setActiveConversationId(null);
@@ -726,8 +764,11 @@ export function ChatPage() {
       setRightPanelOpen(false);
       setFocusedSourcesMsgId(null);
       setSelectedCitation(null);
+      if (searchParams.get('conversation') || searchParams.get('projectId')) {
+        setSearchParams({}, { replace: true });
+      }
     }
-  }, [chatResetCounter]);
+  }, [chatResetCounter, searchParams, setSearchParams]);
 
   const focusedSourcesMessage = useMemo(() => {
     if (focusedSourcesMsgId) {
@@ -828,7 +869,7 @@ export function ChatPage() {
             await handleQuickUpload(dropped);
           }
         }}
-        className="theme-transition relative flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--background-tint-01)]"
+        className="theme-transition relative flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--background-neutral-00)]"
       >
         {isDraggingFile && (
           <div className="pointer-events-none absolute inset-4 z-30 flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-[var(--theme-primary-05)] bg-[var(--background-neutral-00)]/90 text-[var(--text-05)] backdrop-blur-sm">
@@ -874,10 +915,9 @@ export function ChatPage() {
         {/* Scrollable Centered Thread */}
         <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6">
           <div className="mx-auto max-w-3xl space-y-4">
-            {messagesQuery.isLoading && activeConversationId ? (
-              <div className="flex h-64 items-center justify-center text-sm text-[var(--text-03)]">
-                <Loader2 className="mr-2 h-5 w-5 animate-spin text-[var(--theme-primary-05)]" />
-                Loading conversation history...
+            {displayedMessages.length === 0 && messagesQuery.isLoading && activeConversationId && !isBusy ? (
+              <div className="flex h-48 items-center justify-center">
+                <Loader2 className="h-5 w-5 animate-spin text-[var(--theme-primary-05)]" />
               </div>
             ) : displayedMessages.length === 0 ? (
               <div className="flex min-h-[360px] flex-col items-center justify-center py-8 text-center">
@@ -934,7 +974,7 @@ export function ChatPage() {
                 ))}
 
                 {!isStreaming && !sendMessageMutation.isPending && lastAssistantId && (
-                  <div className="flex flex-wrap items-center gap-2 pt-1 pl-11">
+                  <div className="flex flex-wrap items-center gap-2 pt-2">
                     {FOLLOW_UP_CHIPS.map((chip) => (
                       <button
                         key={chip}
@@ -1040,6 +1080,25 @@ export function ChatPage() {
           }
           deepResearchEnabled={deepResearchEnabled}
           onToggleDeepResearch={setDeepResearchEnabled}
+          knowledgeBases={knowledgeBases}
+          selectedKbIds={selectedKbIds}
+          onChangeSelectedKbs={setSelectedKbIds}
+          internalSearchEnabled={internalSearchEnabled}
+          onToggleInternalSearch={setInternalSearchEnabled}
+          webSearchEnabled={webSearchEnabled}
+          onToggleWebSearch={setWebSearchEnabled}
+          codeInterpreterEnabled={codeInterpreterEnabled}
+          onToggleCodeInterpreter={setCodeInterpreterEnabled}
+          imageGenConfigured={Boolean(publicWorkspaceQuery.data?.data?.image_generation_enabled)}
+          imageGenEnabled={imageGenEnabled}
+          onToggleImageGen={setImageGenEnabled}
+          integrations={integrations}
+          selectedIntegrationIds={selectedIntegrationIds}
+          onToggleIntegration={(id) =>
+            setSelectedIntegrationIds((prev) =>
+              prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+            )
+          }
         />
       </section>
 

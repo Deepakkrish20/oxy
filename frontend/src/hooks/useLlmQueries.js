@@ -120,3 +120,28 @@ export function useUpdateAdminBrandingMutation() {
     },
   });
 }
+
+export function useImageGenConfigQuery(options = {}) {
+  return useQuery({
+    queryKey: ['admin', 'image-generation'],
+    queryFn: () => llmService.getImageGenConfig(),
+    ...options,
+  });
+}
+
+export function useUpdateImageGenConfigMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (payload) => llmService.updateImageGenConfig(payload),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['admin', 'image-generation'] });
+      queryClient.invalidateQueries({ queryKey: LLM_QUERY_KEYS.publicConfig });
+    },
+  });
+}
+
+export function useTestImageGenConfigMutation() {
+  return useMutation({
+    mutationFn: (payload) => llmService.testImageGenConfig(payload),
+  });
+}

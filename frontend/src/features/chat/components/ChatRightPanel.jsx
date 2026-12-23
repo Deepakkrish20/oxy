@@ -271,7 +271,7 @@ export function ChatRightPanel({
               }`}
             >
               <Layers className="h-3.5 w-3.5" />
-              <span>Sources</span>
+              <span>Cited Sources</span>
               <span className="rounded bg-[var(--background-tint-02)] px-1 text-[10px]">
                 {focusedCitations.length || allCitations.length}
               </span>
@@ -702,16 +702,16 @@ function SourceRowCard({ citation, selected = false, onClick }) {
     <button
       type="button"
       onClick={onClick}
-      className={`w-full rounded-xl border p-2.5 text-left transition-colors ${
+      className={`w-full rounded-xl p-2.5 text-left transition-colors ${
         selected
-          ? 'border-[var(--theme-primary-05)] bg-[var(--theme-primary-01)]'
-          : 'border-[var(--border-01)] bg-[var(--background-tint-01)] hover:border-[var(--border-02)]'
+          ? 'bg-[var(--theme-primary-01)] ring-1 ring-[var(--theme-primary-05)]/40'
+          : 'hover:bg-[var(--background-tint-01)]'
       }`}
     >
       <div className="mb-1 flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
           <SourceTypeIcon sourceType={citation.source_type} className="h-3.5 w-3.5 shrink-0" />
-          <span className="truncate text-xs font-semibold text-[var(--text-05)]">{title}</span>
+          <span className="truncate text-[13px] font-semibold text-[var(--text-05)]">{title}</span>
         </div>
         {citation.citationNumber && (
           <span className="shrink-0 rounded bg-[var(--theme-primary-01)] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[var(--theme-primary-05)] dark:text-[var(--theme-primary-04)]">
@@ -719,12 +719,15 @@ function SourceRowCard({ citation, selected = false, onClick }) {
           </span>
         )}
       </div>
-      <p className="mb-1 text-[10px] text-[var(--text-02)]">
-        {origin} • Chunk {citation.chunk_index}
-        {typeof citation.score === 'number' ? ` • ${(citation.score * 100).toFixed(0)}% match` : ''}
-        {relTime ? ` • ${relTime}` : ''}
+      <p className="mb-1 flex flex-wrap items-center gap-x-1.5 text-[11px] text-[var(--text-02)]">
+        {relTime && <span>{relTime} •</span>}
+        <span>{origin}</span>
+        <span>• Chunk {citation.chunk_index}</span>
+        {typeof citation.score === 'number' && (
+          <span>• {(citation.score * 100).toFixed(0)}%</span>
+        )}
       </p>
-      <p className="line-clamp-2 text-[11px] leading-relaxed text-[var(--text-03)]">
+      <p className="line-clamp-2 text-[12px] leading-relaxed text-[var(--text-03)]">
         {citation.snippet}
       </p>
     </button>

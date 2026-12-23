@@ -20,7 +20,7 @@ from app.core.exceptions import (
     ForbiddenException,
     NotFoundException,
 )
-from app.db.models import Conversation, Document, Message
+from app.db.models import ActionIntegration, Conversation, Document, Message
 from app.db.repositories.chat import ConversationRepository, MessageRepository
 from app.schemas.chat import (
     ChatCitation,
@@ -37,16 +37,24 @@ from app.schemas.common import PaginatedResponse, PaginationParams
 from app.schemas.rag import RetrievalQueryDTO
 from app.services.agents.service import AgentService
 from app.services.agents.tool_executor import AgentToolExecutor
-from app.services.agents.tools import ToolExecutionContext
+from app.services.agents.tools import (
+    AgentToolRegistry,
+    DynamicIntegrationTool,
+    ToolExecutionContext,
+    build_default_agent_tool_registry,
+)
 from app.services.chat.skills import get_skill_definition
 from app.services.llm.base import ChatMessage
 from app.services.llm.config_service import LLMProviderConfigService
+from app.services.llm.image_gen_service import ImageGenerationService
 from app.services.projects.service import ProjectService
+from app.services.rag.catalog import WorkspaceCatalogService
 from app.services.rag.history import ConversationHistoryBuilder
 from app.services.rag.orchestrator import RAGOrchestrator, RetrievalService
 from app.services.rag.permissions import RetrievalPermissions
 from app.services.rag.search import DocumentSearchService
 from app.services.rag.source_metadata import derive_source_type
+from app.services.rag.web_search_service import WebSearchService
 from app.services.research.deep_research_orchestrator import DeepResearchOrchestrator
 from app.services.skills.service import SkillService
 from app.services.workspace.usage_service import UsageAnalyticsService
@@ -70,6 +78,11 @@ class _ResolvedExecution:
     skill_slug: str | None = None
     attachments_count: int = 0
     deep_research: bool = False
+    internal_search_enabled: bool = True
+    web_search_enabled: bool = False
+    code_interpreter_enabled: bool = False
+    image_generation_enabled: bool = False
+    integration_ids: list[UUID] = field(default_factory=list)
 
 
 def _format_sse(event: str, payload: dict) -> str:
@@ -415,8 +428,22 @@ class ChatService:
             if payload.agent_id is not None
             else (existing_conv.agent_id if existing_conv is not None else None)
         )
+        _, integration_tool_names = self._resolve_integration_tools(
+            tenant.organization_id, payload.integration_ids
+        )
+        base_tools: list[str] = []
+        if payload.code_interpreter_enabled:
+            base_tools.extend(["python_sandbox", "calculator"])
+        for tname in integration_tool_names:
+            if tname not in base_tools:
+                base_tools.append(tname)
+
         if target_agent_id is None:
-            requested_kbs = list(dict.fromkeys([*payload.knowledge_base_ids, *project_kb_ids]))
+            requested_kbs = (
+                list(dict.fromkeys([*payload.knowledge_base_ids, *project_kb_ids]))
+                if payload.internal_search_enabled
+                else []
+            )
             query = RetrievalQueryDTO(
                 organization_id=tenant.organization_id,
                 knowledge_base_ids=requested_kbs,
@@ -425,7 +452,11 @@ class ChatService:
             )
             permissions = RetrievalPermissions(
                 organization_id=tenant.organization_id,
-                allowed_knowledge_base_ids=tenant.allowed_knowledge_base_ids,
+                allowed_knowledge_base_ids=(
+                    tenant.allowed_knowledge_base_ids
+                    if payload.internal_search_enabled
+                    else []
+                ),
             )
             return _ResolvedExecution(
                 agent_id=None,
@@ -438,11 +469,17 @@ class ChatService:
                 query=query,
                 permissions=permissions,
                 temperature=payload.temperature,
+                enabled_tools=base_tools,
                 project_id=target_project_id,
                 reasoning_effort=payload.reasoning_effort,
                 skill_slug=payload.skill_slug,
                 attachments_count=len(payload.attachments or []),
                 deep_research=payload.deep_research,
+                internal_search_enabled=payload.internal_search_enabled,
+                web_search_enabled=payload.web_search_enabled,
+                code_interpreter_enabled=payload.code_interpreter_enabled,
+                image_generation_enabled=payload.image_generation_enabled,
+                integration_ids=list(payload.integration_ids),
             )
 
         agent = AgentService(self._db).get_active_agent_entity(tenant, target_agent_id)
@@ -490,6 +527,11 @@ class ChatService:
             requested_kbs = project_kb_ids
         elif project_kb_ids:
             requested_kbs = list(dict.fromkeys([*requested_kbs, *project_kb_ids]))
+        agent_tools = list(agent.enabled_tools or [])
+        for extra in base_tools:
+            if extra not in agent_tools:
+                agent_tools.append(extra)
+        effective_kbs_out = effective_allowed_kbs if payload.internal_search_enabled else []
         return _ResolvedExecution(
             agent_id=agent.id,
             custom_system_prompt=self._compose_system_prompt(
@@ -500,21 +542,26 @@ class ChatService:
             allow_general_fallback=payload.allow_general_fallback or agent.allow_general_fallback,
             query=RetrievalQueryDTO(
                 organization_id=tenant.organization_id,
-                knowledge_base_ids=requested_kbs,
+                knowledge_base_ids=requested_kbs if payload.internal_search_enabled else [],
                 query=payload.message,
                 min_score=self._settings.RAG_MIN_SIMILARITY_SCORE,
             ),
             permissions=RetrievalPermissions(
                 organization_id=tenant.organization_id,
-                allowed_knowledge_base_ids=effective_allowed_kbs,
+                allowed_knowledge_base_ids=effective_kbs_out,
             ),
             temperature=payload.temperature,
-            enabled_tools=list(agent.enabled_tools or []),
+            enabled_tools=agent_tools,
             project_id=target_project_id,
             reasoning_effort=payload.reasoning_effort,
             skill_slug=payload.skill_slug,
             attachments_count=len(payload.attachments or []),
             deep_research=payload.deep_research,
+            internal_search_enabled=payload.internal_search_enabled,
+            web_search_enabled=payload.web_search_enabled,
+            code_interpreter_enabled=payload.code_interpreter_enabled,
+            image_generation_enabled=payload.image_generation_enabled,
+            integration_ids=list(payload.integration_ids),
         )
 
     def _bind_tenant_gateway(self, organization_id: UUID) -> None:
@@ -947,6 +994,60 @@ class ChatService:
             offset=pagination.offset,
         )
 
+    def _resolve_integration_tools(
+        self, organization_id: UUID, integration_ids: list[UUID]
+    ) -> tuple[AgentToolRegistry, list[str]]:
+        registry = build_default_agent_tool_registry()
+        extra_names: list[str] = []
+        if not integration_ids:
+            return registry, extra_names
+        rows = (
+            self._db.execute(
+                select(ActionIntegration).where(
+                    ActionIntegration.organization_id == organization_id,
+                    ActionIntegration.id.in_(integration_ids),
+                    ActionIntegration.is_enabled.is_(True),
+                )
+            )
+            .scalars()
+            .all()
+        )
+        for row in rows:
+            tool = DynamicIntegrationTool(row)
+            registry.register(tool)
+            extra_names.append(tool.name)
+        return registry, extra_names
+
+    async def _prepare_combined_web_context(
+        self,
+        *,
+        tenant: TenantContext,
+        execution: _ResolvedExecution,
+        user_text: str,
+    ) -> tuple[str, list[ChatCitation], bool]:
+        context_parts: list[str] = []
+        citations: list[ChatCitation] = []
+        if execution.internal_search_enabled:
+            baseline = await self._rag.prepare_context(execution.query, execution.permissions)
+            if baseline.context_text:
+                context_parts.append(baseline.context_text)
+            citations.extend(baseline.citations)
+        if execution.web_search_enabled:
+            web_svc = WebSearchService(self._db)
+            hits = await web_svc.search(
+                organization_id=tenant.organization_id,
+                query=user_text,
+            )
+            if hits:
+                web_ctx, web_cits = web_svc.to_context_and_citations(
+                    organization_id=tenant.organization_id,
+                    hits=hits,
+                )
+                context_parts.append(web_ctx)
+                citations.extend(web_cits)
+        combined_text = "\n\n".join(context_parts)
+        return combined_text, citations, bool(citations)
+
     async def _run_agent_with_tools(
         self,
         tenant: TenantContext,
@@ -965,8 +1066,15 @@ class ChatService:
             allowed_knowledge_base_ids=execution.permissions.allowed_knowledge_base_ids,
             retrieval_service=retrieval_svc,
         )
-        baseline = await self._rag.prepare_context(execution.query, execution.permissions)
-        executor = AgentToolExecutor(llm_gateway=self._rag.llm_gateway)
+        combined_ctx, combined_cits, _ = await self._prepare_combined_web_context(
+            tenant=tenant,
+            execution=execution,
+            user_text=message_text,
+        )
+        registry, _ = self._resolve_integration_tools(
+            tenant.organization_id, execution.integration_ids
+        )
+        executor = AgentToolExecutor(llm_gateway=self._rag.llm_gateway, tool_registry=registry)
         return await executor.execute(
             user_message=message_text,
             custom_system_prompt=execution.custom_system_prompt
@@ -974,8 +1082,8 @@ class ChatService:
             enabled_tools=execution.enabled_tools,
             ctx=ctx,
             history=history,
-            baseline_context=baseline.context_text,
-            baseline_citations=baseline.citations,
+            baseline_context=combined_ctx,
+            baseline_citations=combined_cits,
             provider_name=execution.provider,
             model=execution.model,
         )
@@ -997,7 +1105,23 @@ class ChatService:
             self._rag.classify_intent(user_text) != "conversational"
         )
         tool_traces: list[dict[str, object]] | None = None
-        if execution.deep_research:
+        if execution.image_generation_enabled:
+            img_res = await ImageGenerationService(self._db).generate(
+                organization_id=tenant.organization_id,
+                prompt=user_text,
+            )
+            serialized_citations = []
+            grounded_flag = False
+            provider_used = img_res.provider
+            model_used = img_res.model
+            assistant_metadata = {
+                "grounded": False,
+                "provider": provider_used,
+                "model": model_used,
+                "image_url": img_res.image_url,
+            }
+            reply_content = img_res.markdown_content
+        elif execution.deep_research:
             research_steps: list[dict[str, object]] = []
 
             async def _collect_step(evt: dict[str, object]) -> None:
@@ -1069,6 +1193,62 @@ class ChatService:
                 "tool_calls": tool_traces,
             }
             reply_content = tool_result.content
+        elif self._rag.classify_intent(execution.query.query) == "workspace_inventory":
+            inventory = WorkspaceCatalogService(self._db).build_inventory(
+                organization_id=tenant.organization_id,
+                permissions=execution.permissions,
+                requested_kb_ids=execution.query.knowledge_base_ids,
+            )
+            rag_result = await self._rag.answer_inventory_query(
+                query_text=execution.query.query,
+                inventory=inventory,
+                provider_name=execution.provider,
+                model=execution.model,
+                custom_system_prompt=execution.custom_system_prompt,
+                history=history,
+                temperature=execution.temperature,
+            )
+            serialized_citations = [c.model_dump(mode="json") for c in rag_result.citations]
+            grounded_flag = rag_result.grounded
+            provider_used = rag_result.answer.provider
+            model_used = rag_result.answer.model
+            assistant_metadata = {
+                "grounded": grounded_flag,
+                "provider": provider_used,
+                "model": model_used,
+                "usage": rag_result.answer.usage,
+            }
+            reply_content = rag_result.answer.content
+        elif execution.web_search_enabled:
+            web_ctx, web_cits, web_grounded = await self._prepare_combined_web_context(
+                tenant=tenant,
+                execution=execution,
+                user_text=user_text,
+            )
+            msgs = self._rag._build_messages(
+                user_text,
+                web_ctx,
+                custom_system_prompt=execution.custom_system_prompt,
+                history=history,
+            )
+            llm_resp = await self._rag.llm_gateway.complete(
+                messages=msgs,
+                provider_name=execution.provider,
+                model=execution.model,
+                temperature=execution.temperature,
+            )
+            serialized_citations = [c.model_dump(mode="json") for c in web_cits]
+            grounded_flag = web_grounded
+            provider_used = llm_resp.provider
+            model_used = llm_resp.model
+            assistant_metadata = {
+                "grounded": grounded_flag,
+                "provider": provider_used,
+                "model": model_used,
+                "usage": llm_resp.usage,
+                "web_search": True,
+            }
+            reply_content = llm_resp.content
         else:
             rag_result = await self._rag.answer_query(
                 query=execution.query,
@@ -1167,7 +1347,49 @@ class ChatService:
             )
             tool_traces: list[dict[str, object]] | None = None
             research_steps_streamed: list[dict[str, object]] = []
-            if execution.deep_research:
+            if execution.image_generation_enabled:
+                yield _format_sse(
+                    "step",
+                    {
+                        "id": "image_gen",
+                        "label": "Generating image",
+                        "status": "running",
+                    },
+                )
+                img_res = await ImageGenerationService(self._db).generate(
+                    organization_id=tenant.organization_id,
+                    prompt=user_text,
+                )
+                serialized_citations = []
+                grounded = False
+                yield _format_sse(
+                    "step",
+                    {
+                        "id": "image_gen",
+                        "label": f"Generated image ({img_res.provider})",
+                        "status": "completed",
+                    },
+                )
+                yield _format_sse(
+                    "metadata",
+                    {
+                        "conversation_id": str(conv.id),
+                        "agent_id": str(execution.agent_id) if execution.agent_id else None,
+                        "grounded": False,
+                        "citations": [],
+                    },
+                )
+                full_content = img_res.markdown_content
+                yield _format_sse("token", {"token": full_content})
+                provider_used = img_res.provider
+                model_used = img_res.model
+                assistant_metadata = {
+                    "grounded": False,
+                    "provider": provider_used,
+                    "model": model_used,
+                    "image_url": img_res.image_url,
+                }
+            elif execution.deep_research:
                 step_queue: list[dict[str, object]] = []
 
                 async def _capture_stream_step(evt: dict[str, object]) -> None:
@@ -1275,6 +1497,149 @@ class ChatService:
                     "provider": provider_used,
                     "model": model_used,
                     "tool_calls": tool_traces,
+                }
+            elif self._rag.classify_intent(execution.query.query) == "workspace_inventory":
+                yield _format_sse(
+                    "step",
+                    {
+                        "id": "retrieval",
+                        "label": "Inspecting workspace document catalog",
+                        "status": "running",
+                    },
+                )
+                inventory = WorkspaceCatalogService(self._db).build_inventory(
+                    organization_id=tenant.organization_id,
+                    permissions=execution.permissions,
+                    requested_kb_ids=execution.query.knowledge_base_ids,
+                )
+                citations, grounded, token_iter = await self._rag.stream_inventory_answer(
+                    query_text=execution.query.query,
+                    inventory=inventory,
+                    provider_name=execution.provider,
+                    model=execution.model,
+                    custom_system_prompt=execution.custom_system_prompt,
+                    history=history,
+                    temperature=execution.temperature,
+                )
+                serialized_citations = self._enrich_serialized_citations(
+                    tenant.organization_id,
+                    [c.model_dump(mode="json") for c in citations],
+                )
+                yield _format_sse(
+                    "step",
+                    {
+                        "id": "retrieval",
+                        "label": "Inspected workspace document catalog",
+                        "status": "completed",
+                        "detail": (
+                            f"Found {inventory.document_count} document(s) across "
+                            f"{inventory.knowledge_base_count} knowledge base(s)"
+                        ),
+                    },
+                )
+                yield _format_sse(
+                    "step",
+                    {
+                        "id": "generation",
+                        "label": f"Synthesizing response ({execution.model or 'default'})",
+                        "status": "running",
+                    },
+                )
+                yield _format_sse(
+                    "metadata",
+                    {
+                        "conversation_id": str(conv.id),
+                        "agent_id": str(execution.agent_id) if execution.agent_id else None,
+                        "grounded": grounded,
+                        "citations": serialized_citations,
+                    },
+                )
+
+                chunks = []
+                async for token in token_iter:
+                    chunks.append(token)
+                    yield _format_sse("token", {"token": token})
+
+                full_content = "".join(chunks)
+                provider_used = execution.provider or "configured"
+                model_used = execution.model or "default"
+                assistant_metadata = {
+                    "grounded": grounded,
+                    "provider": provider_used,
+                    "model": model_used,
+                }
+            elif execution.web_search_enabled:
+                yield _format_sse(
+                    "step",
+                    {
+                        "id": "retrieval",
+                        "label": "Searching live web & workspace knowledge",
+                        "status": "running",
+                    },
+                )
+                web_ctx, web_cits, grounded = await self._prepare_combined_web_context(
+                    tenant=tenant,
+                    execution=execution,
+                    user_text=user_text,
+                )
+                serialized_citations = self._enrich_serialized_citations(
+                    tenant.organization_id,
+                    [c.model_dump(mode="json") for c in web_cits],
+                )
+                yield _format_sse(
+                    "step",
+                    {
+                        "id": "retrieval",
+                        "label": "Searched live web & knowledge",
+                        "status": "completed",
+                        "detail": (
+                            f"Matched {len(serialized_citations)} source(s)"
+                            if grounded
+                            else "Direct reasoning fallback"
+                        ),
+                    },
+                )
+                yield _format_sse(
+                    "step",
+                    {
+                        "id": "generation",
+                        "label": f"Synthesizing response ({execution.model or 'default'})",
+                        "status": "running",
+                    },
+                )
+                yield _format_sse(
+                    "metadata",
+                    {
+                        "conversation_id": str(conv.id),
+                        "agent_id": str(execution.agent_id) if execution.agent_id else None,
+                        "grounded": grounded,
+                        "citations": serialized_citations,
+                    },
+                )
+                msgs = self._rag._build_messages(
+                    user_text,
+                    web_ctx,
+                    custom_system_prompt=execution.custom_system_prompt,
+                    history=history,
+                )
+                chunks = []
+                async for token in self._rag.llm_gateway.stream(
+                    messages=msgs,
+                    provider_name=execution.provider,
+                    model=execution.model,
+                    temperature=execution.temperature,
+                ):
+                    chunks.append(token)
+                    yield _format_sse("token", {"token": token})
+
+                full_content = "".join(chunks)
+                provider_used = execution.provider or "configured"
+                model_used = execution.model or "default"
+                assistant_metadata = {
+                    "grounded": grounded,
+                    "provider": provider_used,
+                    "model": model_used,
+                    "web_search": True,
                 }
             else:
                 yield _format_sse(

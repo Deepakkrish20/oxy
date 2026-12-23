@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import {
+  AlertTriangle,
   Archive,
   ArchiveRestore,
   Check,
@@ -258,6 +259,7 @@ export function ConversationSidebar({
   onToggleArchiveConversation,
   onDeleteConversation,
 }) {
+  const [confirmDeleteConv, setConfirmDeleteConv] = useState(null);
   const sections = groupConversations(conversations);
 
   return (
@@ -346,13 +348,77 @@ export function ConversationSidebar({
                   onToggleArchive={(id, isArchived) =>
                     onToggleArchiveConversation?.(id, isArchived)
                   }
-                  onDelete={onDeleteConversation}
+                  onDelete={() =>
+                    setConfirmDeleteConv({
+                      id: conv.id,
+                      title: conv.title || 'Untitled Conversation',
+                    })
+                  }
                 />
               ))}
             </div>
           ))
         )}
       </div>
+
+      {confirmDeleteConv && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Confirm delete conversation"
+          onClick={() => !deletingId && setConfirmDeleteConv(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="cube-surface-elevated w-full max-w-sm rounded-2xl border border-[var(--border-02)] bg-[var(--background-neutral-00)] p-5 text-[var(--text-05)] shadow-[var(--shadow-box-02)] dark:bg-[var(--background-tint-02)]"
+          >
+            <div className="flex items-start gap-3">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-rose-500/15 text-rose-600 dark:text-rose-400">
+                <AlertTriangle className="h-4.5 w-4.5" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <h3 className="text-sm font-semibold text-[var(--text-05)]">
+                  Delete conversation?
+                </h3>
+                <p className="mt-1 text-xs leading-relaxed text-[var(--text-03)]">
+                  Are you sure you want to delete{' '}
+                  <span className="font-medium text-[var(--text-05)]">
+                    &ldquo;{confirmDeleteConv.title}&rdquo;
+                  </span>
+                  ? This cannot be undone.
+                </p>
+              </div>
+            </div>
+            <div className="mt-4 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={Boolean(deletingId)}
+                onClick={() => setConfirmDeleteConv(null)}
+                className="cube-btn-secondary px-3 py-1.5 text-xs"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={Boolean(deletingId)}
+                onClick={async () => {
+                  await onDeleteConversation?.(confirmDeleteConv.id);
+                  setConfirmDeleteConv(null);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-rose-700 disabled:opacity-50"
+              >
+                {deletingId ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Trash2 className="h-3.5 w-3.5" />
+                )}
+                <span>Delete</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </aside>
   );
 }

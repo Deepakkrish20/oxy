@@ -21,6 +21,7 @@ export const ROUTES = Object.freeze({
   ADMIN_AI_PROVIDERS: '/admin/ai-providers',
   ADMIN_DEFAULT_MODELS: '/admin/default-models',
   ADMIN_WEB_SEARCH: '/admin/web-search',
+  ADMIN_IMAGE_GENERATION: '/admin/image-generation',
   ADMIN_CHAT_PREFERENCES: '/admin/chat-preferences',
   ADMIN_AGENTS: '/admin/agents',
   ADMIN_SKILLS: '/admin/skills',

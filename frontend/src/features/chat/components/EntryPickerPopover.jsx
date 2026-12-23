@@ -16,14 +16,14 @@ export function EntryPickerPopover({
     <div
       role="listbox"
       aria-label={isSkill ? 'Slash skills' : 'Mention agents'}
-      className="cube-surface-elevated absolute bottom-full left-0 z-40 mb-2 w-full max-w-md overflow-hidden rounded-2xl p-1.5"
+      className="cube-surface-elevated absolute bottom-full left-0 z-50 mb-2 w-full max-w-md overflow-hidden rounded-2xl border border-[var(--border-02)] bg-[var(--background-neutral-00)] p-1.5 shadow-[var(--shadow-box-02)] dark:bg-[var(--background-tint-02)]"
     >
-      <div className="flex items-center justify-between px-2.5 py-1.5 text-[10px] font-semibold tracking-wider text-[var(--text-02)] uppercase">
+      <div className="mb-1 flex items-center justify-between border-b border-[var(--border-01)] px-2.5 py-1.5 text-[10px] font-semibold tracking-wider text-[var(--text-02)] uppercase">
         <span>{isSkill ? 'Composer Skills (/)' : 'AI Agents (@)'}</span>
         <span>Enter to select • Esc to close</span>
       </div>
 
-      <div className="max-h-56 space-y-0.5 overflow-y-auto">
+      <div className="max-h-56 space-y-1 overflow-y-auto px-0.5 py-0.5">
         {entries.map((entry, idx) => {
           const isSelected = idx === selectedIndex;
           return (

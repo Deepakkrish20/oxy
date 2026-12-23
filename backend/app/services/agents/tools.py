@@ -13,12 +13,14 @@ from sqlalchemy.orm import Session
 
 from app.core.context import TenantContext
 from app.core.exceptions import BadRequestException
-from app.db.models import Document, KnowledgeBase
+from app.core.security import decrypt_secret
+from app.db.models import ActionIntegration, Document, KnowledgeBase
 from app.schemas.chat import ChatCitation
 from app.schemas.rag import RetrievalQueryDTO
 from app.services.agents.python_sandbox import execute_python_sandbox
 from app.services.rag.orchestrator import RetrievalService
 from app.services.rag.permissions import RetrievalPermissions
+from app.services.rag.web_search_service import WebSearchService
 
 _ALLOWED_BINOPS: dict[type[ast.operator], Any] = {
     ast.Add: operator.add,
@@ -375,6 +377,131 @@ class PythonSandboxTool(AgentToolInterface):
         )
 
 
+class WebSearchTool(AgentToolInterface):
+    """Search the public web via DuckDuckGo or configured workspace search provider."""
+
+    name = "web_search"
+    display_name = "Web Search"
+    description = (
+        "Search live public web pages for current events, documentation, or external facts."
+    )
+    parameters_schema = {
+        "type": "object",
+        "properties": {
+            "query": {"type": "string", "description": "Web search query text."},
+            "max_results": {"type": "integer", "default": 5},
+        },
+        "required": ["query"],
+    }
+
+    async def execute(
+        self, arguments: dict[str, Any], ctx: ToolExecutionContext
+    ) -> ToolExecutionResult:
+        query_text = str(arguments.get("query", "")).strip()
+        if not query_text:
+            return ToolExecutionResult(
+                tool_name=self.name, success=False, output="Empty search query."
+            )
+        max_results = max(1, min(int(arguments.get("max_results", 5) or 5), 8))
+        svc = WebSearchService(ctx.db)
+        hits = await svc.search(
+            organization_id=ctx.tenant.organization_id,
+            query=query_text,
+            max_results=max_results,
+        )
+        if not hits:
+            return ToolExecutionResult(
+                tool_name=self.name,
+                success=True,
+                output="No live web search results matched the query.",
+                citations=[],
+            )
+        context_text, citations = svc.to_context_and_citations(
+            organization_id=ctx.tenant.organization_id,
+            hits=hits,
+        )
+        return ToolExecutionResult(
+            tool_name=self.name,
+            success=True,
+            output=context_text,
+            citations=citations,
+            data={"count": len(hits)},
+        )
+
+
+class DynamicIntegrationTool(AgentToolInterface):
+    """Callable REST/MCP integration wrapper generated from an ActionIntegration record."""
+
+    def __init__(self, row: ActionIntegration) -> None:
+        slug = "".join(ch if ch.isalnum() else "_" for ch in row.name.lower()).strip("_")
+        self.name = f"integration_{slug or str(row.id)[:8]}"
+        self.display_name = row.name
+        ops = [
+            f"{t.get('method', 'GET')} {t.get('path', '')} ({t.get('name', '')})"
+            for t in (row.discovered_tools_json or [])[:6]
+            if isinstance(t, dict)
+        ]
+        ops_note = f" Available operations: {'; '.join(ops)}." if ops else ""
+        self.description = (row.description or f"Invoke {row.name} ({row.kind}).") + ops_note
+        self.parameters_schema = {
+            "type": "object",
+            "properties": {
+                "method": {"type": "string", "default": "GET"},
+                "path": {"type": "string", "default": "/"},
+                "params": {"type": "object"},
+                "body": {"type": "object"},
+            },
+        }
+        self._endpoint_url = row.endpoint_url.rstrip("/")
+        self._auth_type = row.auth_type
+        self._auth_header_name = row.auth_header_name
+        self._encrypted_secret = row.credentials_encrypted
+
+    async def execute(
+        self, arguments: dict[str, Any], ctx: ToolExecutionContext
+    ) -> ToolExecutionResult:
+        import httpx
+
+        method = str(arguments.get("method", "GET")).upper()
+        if method not in {"GET", "POST", "PUT", "PATCH", "DELETE"}:
+            method = "GET"
+        sub_path = str(arguments.get("path", "")).strip()
+        target_url = (
+            f"{self._endpoint_url}/{sub_path.lstrip('/')}" if sub_path else self._endpoint_url
+        )
+        headers: dict[str, str] = {"Accept": "application/json"}
+        secret = decrypt_secret(self._encrypted_secret)
+        if secret:
+            if self._auth_type == "bearer":
+                headers["Authorization"] = f"Bearer {secret}"
+            elif self._auth_type == "api_key_header":
+                headers[(self._auth_header_name or "X-API-Key").strip()] = secret
+        try:
+            raw_params = arguments.get("params")
+            raw_body = arguments.get("body")
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                resp = await client.request(
+                    method,
+                    target_url,
+                    headers=headers,
+                    params=raw_params if isinstance(raw_params, dict) else None,
+                    json=raw_body if isinstance(raw_body, dict) else None,
+                )
+            text = resp.text[:3500]
+            return ToolExecutionResult(
+                tool_name=self.name,
+                success=resp.status_code < 400,
+                output=f"HTTP {resp.status_code} from {self.display_name}:\n{text}",
+                data={"status_code": resp.status_code, "url": target_url},
+            )
+        except Exception as exc:
+            return ToolExecutionResult(
+                tool_name=self.name,
+                success=False,
+                output=f"Failed calling {self.display_name}: {exc}",
+            )
+
+
 class AgentToolRegistry:
     """Registry managing built-in and custom agent tools."""
 
@@ -415,4 +542,5 @@ def build_default_agent_tool_registry() -> AgentToolRegistry:
     registry.register(SafeCalculatorTool())
     registry.register(CurrentDateTimeTool())
     registry.register(PythonSandboxTool())
+    registry.register(WebSearchTool())
     return registry

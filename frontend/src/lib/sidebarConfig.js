@@ -12,6 +12,7 @@ import {
   Globe,
   HardDrive,
   History,
+  Image as ImageIcon,
   KeyRound,
   Link2,
   MessageSquare,
@@ -95,6 +96,12 @@ export const ADMIN_SIDEBAR_SECTIONS = [
         icon: MessageSquare,
       },
       { id: 'webSearch', label: 'Web Search', to: ROUTES.ADMIN_WEB_SEARCH, icon: Globe },
+      {
+        id: 'imageGeneration',
+        label: 'Image Generation',
+        to: ROUTES.ADMIN_IMAGE_GENERATION,
+        icon: ImageIcon,
+      },
       {
         id: 'rbacOverview',
         label: 'Workspace RBAC',
@@ -228,6 +235,7 @@ export const ROUTE_TITLES = {
   [ROUTES.ADMIN_AI_PROVIDERS]: { windowLabel: 'Admin Panel', title: 'AI Providers' },
   [ROUTES.ADMIN_DEFAULT_MODELS]: { windowLabel: 'Admin Panel', title: 'Default Models' },
   [ROUTES.ADMIN_WEB_SEARCH]: { windowLabel: 'Admin Panel', title: 'Web Search' },
+  [ROUTES.ADMIN_IMAGE_GENERATION]: { windowLabel: 'Admin Panel', title: 'Image Generation' },
   [ROUTES.ADMIN_CHAT_PREFERENCES]: { windowLabel: 'Admin Panel', title: 'Chat Preferences' },
   [ROUTES.ADMIN_AGENTS]: { windowLabel: 'Admin Panel', title: 'Manage Agents' },
   [ROUTES.ADMIN_SKILLS]: { windowLabel: 'Admin Panel', title: 'Organization Skills' },
